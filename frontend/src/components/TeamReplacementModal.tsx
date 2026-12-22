@@ -52,13 +52,12 @@ export const TeamReplacementModal: React.FC<TeamReplacementModalProps> = ({
 
     try {
       setLoading(true);
-      const url = `/admin/tournaments/${tournamentId}/teams/${teamId}/replace-member`;
       const payload = {
         player_to_replace_id: selectedMemberId, // This is participant_id
         new_player_nickname: newPlayerNickname.trim()
       };
       
-      const response = await api.post(url, payload);
+      const response = await api.post(`/admin/tournaments/${tournamentId}/teams/${teamId}/replace-member`, payload);
 
       if (response.data.success) {
         // Reset form
