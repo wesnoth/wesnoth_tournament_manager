@@ -77,7 +77,7 @@ These fields are mixed with active version 2 behavior and are not safe first-pas
 - `tournament_type`, `general_rounds`, `final_rounds`, format fields, `total_rounds`, and `current_round` still feed UI, API, notifications, or summaries even where the phase graph contains equivalent information.
 - `auto_progress` is consumed by the compiler. `auto_advance_round` remains exposed through UI and API paths, and current writes keep the two concepts aligned.
 - Participant and team aggregates such as tournament wins, losses, points, OMP, GWP, OGP, and current round have no identified version 2 writer. No frontend view reads them since the version 1 UI was removed on 2026-10-09.
-- `tournament_ranking` remains an input to version 2 entry seeding in the competition compiler. An explicit replacement seeding rule is required before removing it.
+- `tournament_ranking` no longer feeds entry seeding: since 2026-12-23 entries are seeded by ELO. The public participant list still reads it.
 - `tournament_participants.status` appears to be a public compatibility field, while `participation_status` is authoritative. Confirm all API consumers before consolidating it.
 - `tournament_teams.status` is actively used to select complete or active teams and must remain.
 - `legacy_admin_decision` is still synthesized for converted series that have authoritative counters but no explicit organizer action. Converted historical data must be audited and normalized before this fallback can disappear.
@@ -224,7 +224,7 @@ Update `backend/src/config/schema.sql` in the same change. Use unqualified table
 
 Treat each item as a separate, reviewable change:
 
-- Replace `tournament_ranking` as an implicit seed source with an explicit version 2 seed policy.
+- Replace `tournament_ranking` as an implicit seed source with an explicit version 2 seed policy. Done 2026-12-23: seeding uses the ELO of the player or of the two team members.
 - Remove obsolete participant and team standings aggregates after reconciliation proves phase standings are authoritative.
 - Consolidate participant status fields after checking API compatibility.
 - Decide whether tournament summary fields should be retained, derived from the phase graph, or stored as cached values with one authoritative writer.

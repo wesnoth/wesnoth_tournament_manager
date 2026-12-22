@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import type { PoolConnection } from 'mysql2/promise';
 import { pool } from '../config/database.js';
 import { notifyPhaseStarted } from '../services/tournamentPhaseDiscordService.js';
+import { orderBySeed, type SeedCandidate } from './entrySeeding.js';
 import { buildEliminationSeedOrder, buildSwissFirstRoundPairs, eliminationRoundsToPlay } from './pairingAlgorithms.js';
 
 interface EntryRow {
@@ -422,30 +423,31 @@ async function resolveEliminationByes(connection: PoolConnection, groupId: strin
   }
 }
 
+/**
+ * Load the eligible players or teams in initial seed order (see orderBySeed).
+ *
+ * A team member waiting for a replacement still counts, for eligibility and for
+ * strength, until the substitute is accepted; the substitute does not count
+ * before that, so a team always contributes the ELO of exactly two members.
+ */
 async function loadEntries(connection: PoolConnection, tournamentId: string, mode: string): Promise<EntryRow[]> {
-  if (mode === 'team') {
-    const [teams] = await connection.execute<any[]>(
-      `SELECT tt.id AS source_id, COALESCE(NULLIF(tt.tournament_ranking, 0), 2147483647) AS ranking
+  const [candidates] = await connection.execute<any[]>(mode === 'team'
+    ? `SELECT tt.id AS source_id, tt.created_at, SUM(u.elo_rating) AS elo
        FROM tournament_teams tt
        JOIN tournament_participants tp ON tp.team_id = tt.id
+       LEFT JOIN users_extension u ON u.id = tp.user_id
        WHERE tt.tournament_id = ? AND tt.status = 'active'
          AND tp.participation_status IN ('accepted', 'pending_replacement')
-       GROUP BY tt.id, tt.tournament_ranking
-       HAVING COUNT(tp.id) = 2
-       ORDER BY ranking, tt.team_elo DESC, tt.created_at`,
-      [tournamentId]
-    );
-    return teams.map((team, index) => ({ id: randomUUID(), source_id: team.source_id, initial_seed: index + 1 }));
-  }
-  const [participants] = await connection.execute<any[]>(
-    `SELECT tp.id AS source_id
-     FROM tournament_participants tp
-     JOIN users_extension u ON u.id = tp.user_id
-     WHERE tp.tournament_id = ? AND tp.participation_status = 'accepted'
-     ORDER BY COALESCE(NULLIF(tp.tournament_ranking, 0), 2147483647), u.elo_rating DESC, tp.created_at`,
+       GROUP BY tt.id, tt.created_at
+       HAVING COUNT(tp.id) = 2`
+    : `SELECT tp.id AS source_id, tp.created_at, u.elo_rating AS elo
+       FROM tournament_participants tp
+       JOIN users_extension u ON u.id = tp.user_id
+       WHERE tp.tournament_id = ? AND tp.participation_status = 'accepted'`,
     [tournamentId]
   );
-  return participants.map((participant, index) => ({ id: randomUUID(), source_id: participant.source_id, initial_seed: index + 1 }));
+  return orderBySeed(candidates as SeedCandidate[])
+    .map((candidate, index) => ({ id: randomUUID(), source_id: candidate.source_id, initial_seed: index + 1 }));
 }
 
 async function loadDirectPasses(connection: PoolConnection, tournamentId: string, mode: string): Promise<DirectPassRow[]> {
