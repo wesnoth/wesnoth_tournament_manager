@@ -30,6 +30,15 @@ interface DiscordMessage {
   embeds?: DiscordEmbed[];
 }
 
+/**
+ * End a message with a link on its own line. Only the text is shortened to
+ * respect the limit: a cut URL would lead players to a missing page.
+ */
+export function appendLinkLine(text: string, url: string, maxLength: number): string {
+  const linkLine = `\n${url}`;
+  return `${text.slice(0, maxLength - linkLine.length)}${linkLine}`;
+}
+
 class DiscordService {
   private headers = {
     Authorization: `Bot ${BOT_TOKEN}`,
@@ -116,6 +125,7 @@ class DiscordService {
    * @param tournamentId Application tournament ID used for logging.
    * @param tournamentName Name used in the Discord thread title.
    * @param tournamentType Tournament type shown in the title.
+   * @param tournamentUrl Tournament page URL, always the last line of the first message.
    * @param organizersDisplay Optional organizer text for the first message.
    * @param description Optional tournament description.
    * @param rulesMarkdown Optional tournament rules.
@@ -126,6 +136,7 @@ class DiscordService {
     tournamentId: string,
     tournamentName: string,
     tournamentType: string,
+    tournamentUrl: string,
     organizersDisplay?: string,
     description?: string,
     rulesMarkdown?: string,
@@ -151,7 +162,7 @@ class DiscordService {
         name: threadName,
         auto_archive_duration: 10080, // 7 days
         message: {
-          content: content.slice(0, 1900),
+          content: appendLinkLine(content, tournamentUrl, 1900),
         },
       };
 

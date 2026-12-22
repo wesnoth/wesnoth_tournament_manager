@@ -21,6 +21,7 @@ import adminRuleTemplatesRoutes from './routes/adminRuleTemplates.js';
 import ruleTemplatesRoutes from './routes/ruleTemplates.js';
 import testToolsRoutes from './routes/testTools.js';
 import { generalLimiter } from './middleware/rateLimiter.js';
+import { allowedOrigins } from './config/siteOrigins.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -66,14 +67,9 @@ console.log(`ℹ️  TRUST_PROXY: ${JSON.stringify(trustProxy)}`);
  * API from the same host behind the reverse proxy, so cross-origin requests
  * come only from the local Vite dev server. Origins are compared exactly; a
  * substring check (as the former Cloudflare Pages setup used) would also
- * accept hosts such as tournament.wesnoth.org.example.com.
+ * accept hosts such as tournament.wesnoth.org.example.com. The list lives in
+ * config/siteOrigins.ts.
  */
-const allowedOrigins = new Set([
-  'https://tournament.wesnoth.org',
-  'https://tournament-test.wesnoth.org',
-  'http://localhost:5173',
-]);
-
 app.use(cors({
   origin: (origin, callback) => {
     // Requests without an Origin header (curl, server-to-server, same-origin
