@@ -145,10 +145,11 @@ export default function AdminAudit() {
       {error && <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg mb-4">{error}</div>}
 
       {/* Filters */}
-      <div className="bg-white rounded-lg shadow-md p-6 mb-6">
+      <div data-help-id="region-audit-filters" className="bg-white rounded-lg shadow-md p-6 mb-6">
         <h3 className="text-lg font-semibold text-gray-800 mb-4">{t('common.filters')}</h3>
         <div className="grid grid-cols-5 gap-4">
           <input
+            data-help-id="field-audit-event-type"
             type="text"
             placeholder={t('audit_admin.event_type_placeholder')}
             value={filters.eventType}
@@ -156,6 +157,7 @@ export default function AdminAudit() {
             className="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
           />
           <input
+            data-help-id="field-audit-username"
             type="text"
             placeholder={t('audit_admin.username_placeholder')}
             value={filters.username}
@@ -163,6 +165,7 @@ export default function AdminAudit() {
             className="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
           />
           <input
+            data-help-id="field-audit-ip-address"
             type="text"
             placeholder={t('audit_admin.ip_placeholder')}
             value={filters.ipAddress}
@@ -170,6 +173,7 @@ export default function AdminAudit() {
             className="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
           />
           <select
+            data-help-id="option-audit-date-range"
             value={filters.daysBack}
             onChange={(e) => setFilters({ ...filters, daysBack: parseInt(e.target.value) })}
             className="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
@@ -179,7 +183,7 @@ export default function AdminAudit() {
             <option value="30">{t('audit_admin.last_30d')}</option>
             <option value="90">{t('audit_admin.last_90d')}</option>
           </select>
-          <button onClick={fetchAuditLogs} disabled={loading} className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50">
+          <button data-help-id="action-search-audit-logs" onClick={fetchAuditLogs} disabled={loading} className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50">
             {loading ? t('common.loading') : t('common.search_action')}
           </button>
         </div>
@@ -189,6 +193,7 @@ export default function AdminAudit() {
       {isAdmin && (
       <div className="flex gap-4 mb-6">
         <button
+          data-help-id="action-delete-selected-audit-logs"
           onClick={() => setShowDeleteConfirm(true)}
           disabled={selectedLogs.size === 0 || loading}
           className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50"
@@ -196,6 +201,7 @@ export default function AdminAudit() {
           🗑️ {t('audit_admin.delete_selected', { count: selectedLogs.size })}
         </button>
         <button
+          data-help-id="action-delete-old-audit-logs"
           onClick={deleteOldLogs}
           disabled={loading}
           className="px-4 py-2 bg-yellow-600 text-white rounded-lg hover:bg-yellow-700 disabled:opacity-50"
@@ -208,17 +214,19 @@ export default function AdminAudit() {
       {/* Delete Confirmation Modal */}
       {showDeleteConfirm && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-lg p-6 max-w-sm">
+          <div data-help-id="region-audit-delete-confirmation" className="bg-white rounded-lg shadow-lg p-6 max-w-sm">
             <h3 className="text-lg font-semibold text-gray-800 mb-3">⚠️ {t('common.confirm_deletion')}</h3>
             <p className="text-gray-700 mb-6">{t('audit_admin.confirm_delete_selected', { count: selectedLogs.size })}</p>
             <div className="flex justify-end gap-3">
               <button
+                data-help-id="action-cancel-audit-log-deletion"
                 onClick={() => setShowDeleteConfirm(false)}
                 className="px-4 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600"
               >
                 {t('common.cancel')}
               </button>
               <button
+                data-help-id="action-confirm-audit-log-deletion"
                 onClick={deleteSelectedLogs}
                 disabled={loading}
                 className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50"
@@ -231,7 +239,7 @@ export default function AdminAudit() {
       )}
 
       {/* Logs Table */}
-      <div className="bg-white rounded-lg shadow-md overflow-hidden">
+      <div data-help-id="region-audit-logs-table" className="bg-white rounded-lg shadow-md overflow-hidden">
         <h3 className="text-lg font-semibold text-gray-800 px-6 py-4 border-b border-gray-300">{t('audit_admin.logs_count', { count: auditLogs.length })}</h3>
 
         {auditLogs.length === 0 ? (
@@ -243,6 +251,7 @@ export default function AdminAudit() {
                 <tr className="bg-gray-200">
                   <th className="px-4 py-3 text-left">
                     <input
+                      data-help-id="field-select-all-audit-logs"
                       type="checkbox"
                       checked={selectedLogs.size === auditLogs.length && auditLogs.length > 0}
                       onChange={toggleSelectAll}
@@ -258,11 +267,12 @@ export default function AdminAudit() {
               </thead>
               <tbody>
                 {auditLogs.map((log) => (
-                  <tr key={log.id} className={`border-b border-gray-200 ${
+                  <tr data-help-id="region-audit-log-row" key={log.id} className={`border-b border-gray-200 ${
                     selectedLogs.has(log.id) ? 'bg-blue-50' : 'hover:bg-gray-50'
                   }`}>
                     <td className="px-4 py-3">
                       <input
+                        data-help-id="field-select-audit-log"
                         type="checkbox"
                         checked={selectedLogs.has(log.id)}
                         onChange={() => toggleLogSelection(log.id)}

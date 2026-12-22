@@ -141,7 +141,7 @@ const ChallengeFromEventsModal: React.FC<ChallengeFromEventsModalProps> = ({
   if (!showScheduleModal) {
     return (
       <div className="fixed inset-0 z-40 flex items-center justify-center bg-black bg-opacity-50">
-        <div className="bg-white rounded-lg shadow-lg max-w-md w-full mx-4">
+        <div data-help-id="region-events-challenge-picker" className="bg-white rounded-lg shadow-lg max-w-md w-full mx-4">
           <div className="border-b border-gray-200 p-4 flex justify-between items-center">
             <h2 className="text-xl font-bold text-gray-800">
               {t('events_modal_challenge_title')}
@@ -162,6 +162,7 @@ const ChallengeFromEventsModal: React.FC<ChallengeFromEventsModalProps> = ({
               </label>
               <div className="relative">
                 <input
+                  data-help-id="field-events-challenge-player-search"
                   type="text"
                   placeholder={t('events_modal_search_player')}
                   value={search}
@@ -175,6 +176,7 @@ const ChallengeFromEventsModal: React.FC<ChallengeFromEventsModalProps> = ({
                   <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-300 rounded-lg shadow-lg z-50 max-h-48 overflow-y-auto">
                     {filteredUsers.map((user) => (
                       <button
+                        data-help-id="option-events-challenge-player"
                         key={user.id}
                         onClick={() => handleSelectOpponent(user.id)}
                         className="w-full text-left px-3 py-2 hover:bg-blue-50 transition-colors border-b border-gray-100 last:border-b-0"
