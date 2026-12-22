@@ -4,6 +4,7 @@ import { pool, query } from '../config/database.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
 import { getTournamentPlacements, type TournamentPlacement } from '../services/tournamentResultService.js';
 import discordService from '../services/discordService.js';
+import { buildTournamentUrl } from '../config/siteOrigins.js';
 import { randomUUID } from 'crypto';
 import { logAuditEvent, getUserIP, getUserAgent } from '../middleware/audit.js';
 import { checkUserIsForumModerator } from '../services/phpbbAuth.js';
@@ -571,6 +572,7 @@ router.post('/', authMiddleware, async (req: AuthRequest, res) => {
         tournamentId.toString(),
         name,
         tournament_type,
+        buildTournamentUrl(tournamentId.toString(), req.get('origin')),
         organizersDisplay,
         description,
         resolvedRulesContent,
