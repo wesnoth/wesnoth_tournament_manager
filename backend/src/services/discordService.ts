@@ -1,12 +1,12 @@
 import axios from 'axios';
+import { getDiscordMode, isSimulatedThreadId, simulatedThreadId } from '../config/discordMode.js';
 
 const DISCORD_API_URL = 'https://discord.com/api/v10';
 const BOT_TOKEN = process.env.DISCORD_BOT_TOKEN;
 const FORUM_CHANNEL_ID = process.env.DISCORD_FORUM_CHANNEL_ID; // ID of the forum channel "tournaments"
-const DISCORD_ENABLED = process.env.DISCORD_ENABLED === 'true'; // Enable Discord if explicitly set to 'true'
 
 // Log Discord status on module load
-console.log(`🔔 Discord Service: ${DISCORD_ENABLED ? '✅ ENABLED' : '⏭️  DISABLED'} (DISCORD_ENABLED=${process.env.DISCORD_ENABLED || 'not set'})`);
+console.log(`🔔 Discord Service: ${getDiscordMode()} (DISCORD_ENABLED=${process.env.DISCORD_ENABLED || 'not set'})`);
 
 /** Payload shape accepted by Discord for an embed used by this service. */
 interface DiscordEmbed {
@@ -37,6 +37,24 @@ interface DiscordMessage {
 export function appendLinkLine(text: string, url: string, maxLength: number): string {
   const linkLine = `\n${url}`;
   return `${text.slice(0, maxLength - linkLine.length)}${linkLine}`;
+}
+
+/**
+ * Write a message to the log as a reader would see it in Discord. It is plain
+ * text instead of JSON because the point of simulate mode is to review the
+ * wording, and JSON escapes every line break. Mentions and Discord timestamps
+ * stay in their raw `<@id>` and `<t:...>` form.
+ */
+function logSimulatedMessage(destination: string, message: DiscordMessage): void {
+  const lines = [`🧪 [DISCORD SIMULATE] Not sent. Destination: ${destination}`];
+  if (message.content) lines.push(message.content);
+  for (const embed of message.embeds || []) {
+    lines.push(`[${embed.title}]`);
+    if (embed.description) lines.push(embed.description);
+    for (const field of embed.fields || []) lines.push(`${field.name}: ${field.value}`);
+    if (embed.footer) lines.push(`(${embed.footer.text})`);
+  }
+  console.log(lines.join('\n').replace(/\n/g, '\n   | '));
 }
 
 class DiscordService {
@@ -130,7 +148,8 @@ class DiscordService {
    * @param description Optional tournament description.
    * @param rulesMarkdown Optional tournament rules.
    * @param scheduledStartAt Optional planned start, displayed in each viewer's timezone.
-   * @returns The Discord thread ID, or an empty string when publishing is skipped or fails.
+   * @returns The Discord thread ID (a simulated one in simulate mode), or an
+   * empty string when publishing is skipped or fails.
    */
   async createTournamentThread(
     tournamentId: string,
@@ -142,11 +161,12 @@ class DiscordService {
     rulesMarkdown?: string,
     scheduledStartAt?: string | Date | null
   ): Promise<string> {
-    if (!DISCORD_ENABLED) {
+    const mode = getDiscordMode();
+    if (mode === 'disabled') {
       console.log(`⏭️  Discord disabled (DISCORD_ENABLED=${process.env.DISCORD_ENABLED}). Skipping thread creation.`);
       return '';
     }
-    if (!FORUM_CHANNEL_ID || !BOT_TOKEN) {
+    if (mode === 'live' && (!FORUM_CHANNEL_ID || !BOT_TOKEN)) {
       console.warn('Discord credentials not configured, skipping thread creation');
       return '';
     }
@@ -165,6 +185,11 @@ class DiscordService {
           content: appendLinkLine(content, tournamentUrl, 1900),
         },
       };
+
+      if (mode === 'simulate') {
+        logSimulatedMessage(`new forum thread "${payload.name}"`, payload.message);
+        return simulatedThreadId(tournamentId);
+      }
 
       console.log(`📤 Sending to Discord - Channel: ${FORUM_CHANNEL_ID}, Payload:`, JSON.stringify(payload));
 
@@ -190,14 +215,23 @@ class DiscordService {
    * Publish an embed or content message to a Discord channel or tournament thread.
    * @param channelOrThreadId Discord channel or thread ID receiving the message.
    * @param message Discord content and/or embeds to publish.
-   * @returns `true` when Discord accepts the message; otherwise `false`.
+   * @returns `true` when Discord accepts the message or it is simulated; otherwise `false`.
    */
   async publishDiscordMessage(
     channelOrThreadId: string,
     message: DiscordMessage
   ): Promise<boolean> {
-    if (!DISCORD_ENABLED) {
+    const mode = getDiscordMode();
+    if (mode === 'disabled') {
       console.log(`⏭️  Discord disabled (DISCORD_ENABLED=${process.env.DISCORD_ENABLED}). Skipping message publish.`);
+      return false;
+    }
+    if (mode === 'simulate') {
+      logSimulatedMessage(channelOrThreadId, message);
+      return true;
+    }
+    if (isSimulatedThreadId(channelOrThreadId)) {
+      console.log(`⏭️  ${channelOrThreadId} was created in simulate mode and does not exist in Discord. Skipping message publish.`);
       return false;
     }
     if (!BOT_TOKEN || !channelOrThreadId) {

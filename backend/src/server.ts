@@ -1,4 +1,5 @@
 import app from './app.js';
+import { getDiscordMode } from './config/discordMode.js';
 import { validateSecurityConfig } from './config/securityConfig.js';
 import { initializeScheduledJobs, autoDiscardUnconfirmedReplays } from './jobs/scheduler.js';
 import { runMigrations } from './services/migrationRunner.js';
@@ -39,7 +40,7 @@ const startServer = async () => {
     // Log environment configuration
     console.log(`\n⚙️  Configuration:`);
     console.log(`   PORT: ${PORT}`);
-    console.log(`   DISCORD_ENABLED: ${process.env.DISCORD_ENABLED === 'true' ? 'true' : 'false'}\n`);
+    console.log(`   DISCORD_ENABLED: ${process.env.DISCORD_ENABLED || 'not set'} (${getDiscordMode()})\n`);
     
     // Refuse to start with a weak authentication or proxy configuration.
     validateSecurityConfig(app.get('trust proxy'));
