@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import i18next from 'i18next';
 import TournamentEntryName from './TournamentEntryName';
+import { TOURNAMENT_TYPES } from '../types/tournament';
+import { tournamentTypeLabel } from '../utils/tournamentStatus';
 
 export interface Tournament {
   id: string;
@@ -315,9 +317,9 @@ const TournamentList: React.FC<TournamentListProps> = ({
                 className="w-full px-3 py-2 border border-gray-300 rounded focus:outline-none focus:border-green-500 focus:ring-2 focus:ring-green-100"
               >
                 <option value="">{t('option_all_types')}</option>
-                <option value="elimination">{t('option_type_elimination')}</option>
-                <option value="league">{t('option_type_league')}</option>
-                <option value="swiss">{t('option_type_swiss')}</option>
+                {TOURNAMENT_TYPES.map((type) => (
+                  <option key={type} value={type}>{tournamentTypeLabel(t, type)}</option>
+                ))}
               </select>
             </div>
 
@@ -396,7 +398,7 @@ const TournamentList: React.FC<TournamentListProps> = ({
                       {getStatusLabel(tournament.status)}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-gray-700">{tournament.tournament_type}</td>
+                  <td className="px-4 py-3 text-gray-700">{tournamentTypeLabel(t, tournament.tournament_type)}</td>
                   <td className="px-4 py-3 text-gray-700">
                     <span
                       className="inline-block px-3 py-1 text-white rounded-full text-xs font-semibold"

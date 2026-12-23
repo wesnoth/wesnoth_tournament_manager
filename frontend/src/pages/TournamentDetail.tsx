@@ -40,7 +40,7 @@ import TournamentParticipantsTable, { type DirectPassContext, type ParticipantRo
 import { buildDirectPassGroups } from '../components/TournamentDirectPassControl';
 import FormatIssueList from '../components/FormatIssueList';
 import { readFormatIssues, type FormatValidationIssue } from '../utils/formatIssues';
-import { formatTournamentDate, getTournamentStatusColor, statusLabel, tournamentModeLabel } from '../utils/tournamentStatus';
+import { formatTournamentDate, getTournamentStatusColor, statusLabel, tournamentModeLabel, tournamentTypeLabel } from '../utils/tournamentStatus';
 
 /**
  * Tournament page: header, summary, format, lifecycle actions, and the
@@ -672,7 +672,7 @@ const handleConfirmDelete = async () => {
           onSuccess={showSuccess}
           onError={setError}
         />
-        <p><strong>{t('tournament.col_type')}:</strong> {t('tournament.type_flexible_phases')}</p>
+        <p><strong>{t('tournament.col_type')}:</strong> {tournamentTypeLabel(t, tournament.tournament_type)}</p>
         <p><strong>{t('tournament.wesnoth_game_name')}:</strong> <code className="px-1 bg-gray-100 rounded">{tournament.forum_topic_id ? `T${tournament.forum_topic_id}` : tournament.name}</code></p>
         {tournament.forum_topic_id && (
           <p><strong>{t('tournament.forum')}:</strong>{' '}

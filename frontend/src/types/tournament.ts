@@ -1,4 +1,6 @@
-export type TournamentType = 'elimination' | 'league' | 'swiss' | 'swiss_elimination';
+/** Every stored tournament type, in the order the interface lists them. */
+export const TOURNAMENT_TYPES = ['elimination', 'league', 'swiss', 'swiss_elimination'] as const;
+export type TournamentType = typeof TOURNAMENT_TYPES[number];
 export type TournamentMode = 'ranked' | 'unranked' | 'team';
 export type MatchFormat = 'bo1' | 'bo3' | 'bo5';
 export type PhaseFormat = 'swiss' | 'round_robin' | 'single_elimination';
