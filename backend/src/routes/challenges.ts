@@ -18,6 +18,7 @@ import { challengeNotification } from '../services/notificationText.js';
 import { sendUserActionRateLimitError } from '../utils/userActionRateLimitResponse.js';
 import { clientErrorMessage } from '../utils/clientError.js';
 import { cancelWaiting, getWaitingForUser, listWaitingPlayers, publishWaiting } from '../services/p2pWaitingLobbyService.js';
+import { getDiscordMode } from '../config/discordMode.js';
 
 const router = Router();
 const DISCORD_P2P_CHALLENGE_CHANNEL_ID = process.env.DISCORD_P2P_CHALLENGE_CHANNEL_ID || '';
@@ -36,7 +37,8 @@ interface ChallengeSlotRow {
  * @param title Embed title describing the challenge event.
  * @param color Discord embed color.
  * @param fields Event details shown in the embed.
- * @returns A promise that resolves after publishing is attempted; skipped when no channel is configured.
+ * @returns A promise that resolves after publishing is attempted; skipped when no channel is
+ * configured, except in simulate mode, which needs no Discord configuration.
  */
 const sendChallengeDiscord = async (
   challengeId: string,
@@ -45,10 +47,12 @@ const sendChallengeDiscord = async (
   color: number,
   fields: Array<{ name: string; value: string; inline?: boolean }>
 ) => {
-  if (!DISCORD_P2P_CHALLENGE_CHANNEL_ID) return;
+  const channelId = DISCORD_P2P_CHALLENGE_CHANNEL_ID
+    || (getDiscordMode() === 'simulate' ? 'P2P challenge channel (not configured)' : '');
+  if (!channelId) return;
 
   try {
-    await discordService.publishDiscordMessage(DISCORD_P2P_CHALLENGE_CHANNEL_ID, {
+    await discordService.publishDiscordMessage(channelId, {
       embeds: [{ title, color, fields, timestamp: new Date().toISOString() }],
     });
     console.log(`[CHALLENGES][DISCORD] Published action=${action} challengeId=${challengeId}`);

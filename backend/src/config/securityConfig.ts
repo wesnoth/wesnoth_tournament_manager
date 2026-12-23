@@ -11,6 +11,9 @@
 /** Normalized `NODE_ENV`; an unset value is treated as local development. */
 const nodeEnv = (): string => (process.env.NODE_ENV || 'development').trim().toLowerCase();
 
+/** Whether this is the production deployment; TEST runs with `NODE_ENV=test`. */
+export const isProduction = (): boolean => nodeEnv() === 'production';
+
 const isDevelopment = (): boolean => nodeEnv() === 'development';
 
 /** Shortest accepted HMAC secret. 32 characters keep HS256 keys brute-force resistant. */
@@ -85,6 +88,8 @@ export const getTestModePasswordHash = (): string => (process.env.TEST_MODE_PASS
  *   client shares the proxy address as its rate-limit key and audit IP.
  * - `TEST_MODE=true` with `NODE_ENV=production`: abort instead of silently
  *   ignoring the flag, so the misconfiguration is noticed.
+ * - `DISCORD_ENABLED=simulate` with `NODE_ENV=production`: abort as well.
+ *   Players would silently stop receiving every Discord notification.
  * - `TEST_MODE` active without a valid `TEST_MODE_PASSWORD_HASH`: abort in
  *   every environment. The bypass must never again accept an arbitrary
  *   password; testers need the shared secret.
@@ -114,6 +119,10 @@ export const validateSecurityConfig = (trustProxy: unknown): void => {
 
   if ((process.env.TEST_MODE || '').trim().toLowerCase() === 'true' && env === 'production') {
     errors.push('TEST_MODE=true is not allowed with NODE_ENV=production.');
+  }
+
+  if ((process.env.DISCORD_ENABLED || '').trim().toLowerCase() === 'simulate' && isProduction()) {
+    errors.push('DISCORD_ENABLED=simulate is not allowed with NODE_ENV=production; use true or false.');
   }
 
   if (isTestModeActive() && !BCRYPT_HASH_PATTERN.test(getTestModePasswordHash())) {

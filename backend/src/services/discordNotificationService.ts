@@ -6,11 +6,10 @@
 
 import { query } from '../config/database.js';
 import { v4 as uuidv4 } from 'uuid';
+import { getDiscordMode } from '../config/discordMode.js';
 import discordService from './discordService.js';
 import { isValidDiscordSnowflake } from './discord.js';
 import type { NotificationRecipient, NotificationRenderer } from './notificationText.js';
-
-const DISCORD_ENABLED = process.env.DISCORD_ENABLED === 'true';
 
 /** Input data shared by all tournament match-scheduling Discord embeds. */
 interface DiscordScheduleNotificationData {
@@ -266,7 +265,7 @@ export async function sendDiscordNotification(
 ): Promise<boolean> {
   const logContext = `tournamentId=${tournamentId} proposalId=${notificationData.proposalId || 'n/a'} seriesId=${notificationData.seriesId || 'n/a'} action=${notificationType}`;
 
-  if (!DISCORD_ENABLED) {
+  if (getDiscordMode() === 'disabled') {
     console.log(`⏭️  [DISCORD] Discord disabled, skipping notification (${logContext})`);
     return true;
   }
