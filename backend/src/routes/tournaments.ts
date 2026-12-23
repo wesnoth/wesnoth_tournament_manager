@@ -3,6 +3,7 @@ import type { PoolConnection } from 'mysql2/promise';
 import { pool, query } from '../config/database.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
 import { getTournamentPlacements, type TournamentPlacement } from '../services/tournamentResultService.js';
+import { PHASE_FORMATS_COLUMN } from '../services/tournamentPhaseFormats.js';
 import discordService from '../services/discordService.js';
 import { buildTournamentUrl } from '../config/siteOrigins.js';
 import { randomUUID } from 'crypto';
@@ -624,7 +625,7 @@ router.get('/my', authMiddleware, async (req: AuthRequest, res) => {
   try {
     const userId = req.userId;
     const result = await query(
-      `SELECT t.* FROM tournaments t
+      `SELECT t.*, ${PHASE_FORMATS_COLUMN} FROM tournaments t
        WHERE t.creator_id = ?
           OR EXISTS (
             SELECT 1 FROM tournament_organizers tor

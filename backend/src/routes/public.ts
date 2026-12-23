@@ -8,6 +8,7 @@ import {
   TOURNAMENT_LAURELS_SORT_COLUMNS,
   TOURNAMENT_LAURELS_SUBQUERY,
 } from '../services/tournamentResultService.js';
+import { PHASE_FORMATS_COLUMN, tournamentTypeCondition } from '../services/tournamentPhaseFormats.js';
 import { optionalAuthMiddleware } from '../middleware/auth.js';
 import { getCombinedMatchFeed } from '../services/combinedMatchFeedService.js';
 import { FALLBACK_DEFAULT_THEME, getDefaultTheme } from '../services/themeSettingsService.js';
@@ -92,8 +93,9 @@ router.get('/tournaments', optionalAuthMiddleware, async (req, res) => {
     }
 
     if (typeFilter) {
-      whereConditions.push(`t.tournament_type = ?`);
-      params.push(typeFilter);
+      const typeCondition = tournamentTypeCondition(typeFilter);
+      whereConditions.push(typeCondition.sql);
+      params.push(...typeCondition.params);
     }
 
     // Add my_tournaments filter if requested and user is authenticated
@@ -125,6 +127,7 @@ router.get('/tournaments', optionalAuthMiddleware, async (req, res) => {
         u.nickname as creator_nickname,
         t.status, 
         t.tournament_type,
+        ${PHASE_FORMATS_COLUMN},
         t.tournament_mode,
         t.competition_model_version,
         t.forum_topic_id,
@@ -231,6 +234,7 @@ router.get('/tournaments/:id', async (req, res) => {
         u.nickname as creator_nickname,
         t.status, 
         t.tournament_type,
+        ${PHASE_FORMATS_COLUMN},
         t.tournament_mode,
         t.competition_model_version,
         t.forum_topic_id,
