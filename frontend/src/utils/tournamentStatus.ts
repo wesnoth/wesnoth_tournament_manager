@@ -1,5 +1,6 @@
 import i18n from 'i18next';
 import type { TFunction } from 'i18next';
+import { TOURNAMENT_TYPES, type TournamentType } from '../types/tournament';
 
 /** Badge colors for tournament and team statuses; unknown values fall back to grey. */
 const tournamentStatusColors: Record<string, string> = {
@@ -50,6 +51,16 @@ export const tournamentModeLabel = (t: TFunction, mode?: string) => {
       return mode || t('not_available');
   }
 };
+
+/**
+ * Translated label of a stored tournament type, shared by every page so the
+ * same tournament never reads differently. The type is a summary of the phases
+ * (see summaryFieldsForFormat), so a format built in the advanced editor shows
+ * its closest type. Unlike a status, an unknown type is not shown as stored:
+ * internal values mean nothing to players.
+ */
+export const tournamentTypeLabel = (t: TFunction, type?: string | null) =>
+  TOURNAMENT_TYPES.includes(type as TournamentType) ? t(`option_type_${type}`) : t('not_available');
 
 /**
  * Date of an ISO timestamp in the selected interface language, or the "not
