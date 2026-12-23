@@ -3,7 +3,7 @@ import type { PoolConnection } from 'mysql2/promise';
 import { pool, query } from '../config/database.js';
 import { authMiddleware, AuthRequest } from '../middleware/auth.js';
 import { getTournamentPlacements, type TournamentPlacement } from '../services/tournamentResultService.js';
-import { PHASE_FORMATS_COLUMN } from '../services/tournamentPhaseFormats.js';
+import { describeTournamentType, PHASE_FORMATS_COLUMN } from '../services/tournamentPhaseFormats.js';
 import discordService from '../services/discordService.js';
 import { buildTournamentUrl } from '../config/siteOrigins.js';
 import { randomUUID } from 'crypto';
@@ -569,10 +569,11 @@ router.post('/', authMiddleware, async (req: AuthRequest, res) => {
 
     // Create the Discord thread for the tournament
     try {
+      const typeLabel = describeTournamentType((format_definition as TournamentFormatDefinition).phases);
       const threadId = await discordService.createTournamentThread(
         tournamentId.toString(),
         name,
-        tournament_type,
+        typeLabel,
         buildTournamentUrl(tournamentId.toString(), req.get('origin')),
         organizersDisplay,
         description,
@@ -591,7 +592,7 @@ router.post('/', authMiddleware, async (req: AuthRequest, res) => {
         await discordService.postTournamentCreated(
           threadId,
           name,
-          tournament_type,
+          typeLabel,
           description,
           organizersDisplay,
           max_participants,

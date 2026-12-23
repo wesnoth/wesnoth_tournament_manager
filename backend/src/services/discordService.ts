@@ -124,7 +124,7 @@ class DiscordService {
    * Create the Discord thread that becomes the tournament's discussion space.
    * @param tournamentId Application tournament ID used for logging.
    * @param tournamentName Name used in the Discord thread title.
-   * @param tournamentType Tournament type shown in the title.
+   * @param tournamentType Readable tournament type shown in the title (see describeTournamentType).
    * @param tournamentUrl Tournament page URL, always the last line of the first message.
    * @param organizersDisplay Optional organizer text for the first message.
    * @param description Optional tournament description.
