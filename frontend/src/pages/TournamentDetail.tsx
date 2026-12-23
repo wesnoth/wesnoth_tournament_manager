@@ -672,7 +672,7 @@ const handleConfirmDelete = async () => {
           onSuccess={showSuccess}
           onError={setError}
         />
-        <p><strong>{t('tournament.col_type')}:</strong> {tournamentTypeLabel(t, tournament.tournament_type)}</p>
+        <p><strong>{t('tournament.col_type')}:</strong> {tournamentTypeLabel(t, tournament)}</p>
         <p><strong>{t('tournament.wesnoth_game_name')}:</strong> <code className="px-1 bg-gray-100 rounded">{tournament.forum_topic_id ? `T${tournament.forum_topic_id}` : tournament.name}</code></p>
         {tournament.forum_topic_id && (
           <p><strong>{t('tournament.forum')}:</strong>{' '}

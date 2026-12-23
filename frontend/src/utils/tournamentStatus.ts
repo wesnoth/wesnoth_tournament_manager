@@ -1,6 +1,5 @@
 import i18n from 'i18next';
 import type { TFunction } from 'i18next';
-import { TOURNAMENT_TYPES, type TournamentType } from '../types/tournament';
 
 /** Badge colors for tournament and team statuses; unknown values fall back to grey. */
 const tournamentStatusColors: Record<string, string> = {
@@ -52,15 +51,38 @@ export const tournamentModeLabel = (t: TFunction, mode?: string) => {
   }
 };
 
+/** Locale key of each phase format in a tournament type label. */
+const phaseTypeKeys: Record<string, string> = {
+  swiss: 'option_type_swiss',
+  round_robin: 'option_type_league',
+  single_elimination: 'option_type_elimination',
+};
+
+/** Phase formats meant by the stored type, for tournaments without stored phases. */
+const storedTypeFormats: Record<string, string> = {
+  swiss: 'swiss',
+  league: 'round_robin',
+  elimination: 'single_elimination',
+  swiss_elimination: 'swiss,single_elimination',
+};
+
 /**
- * Translated label of a stored tournament type, shared by every page so the
- * same tournament never reads differently. The type is a summary of the phases
- * (see summaryFieldsForFormat), so a format built in the advanced editor shows
- * its closest type. Unlike a status, an unknown type is not shown as stored:
- * internal values mean nothing to players.
+ * Translated tournament type, shared by every page so the same tournament
+ * never reads differently. It is built from the phases in playing order
+ * ("League + Elimination") because the stored type calls every multi-phase
+ * format with an elimination phase `swiss_elimination`. Consecutive phases of
+ * the same format count once: two elimination phases are still an elimination.
+ * Internal values mean nothing to players, so an unknown type is not shown.
  */
-export const tournamentTypeLabel = (t: TFunction, type?: string | null) =>
-  TOURNAMENT_TYPES.includes(type as TournamentType) ? t(`option_type_${type}`) : t('not_available');
+export const tournamentTypeLabel = (
+  t: TFunction,
+  tournament: { tournament_type?: string | null; phase_formats?: string | null },
+) => {
+  const formats = (tournament.phase_formats || storedTypeFormats[tournament.tournament_type || ''] || '')
+    .split(',')
+    .filter((format, index, all) => phaseTypeKeys[format] && format !== all[index - 1]);
+  return formats.map((format) => t(phaseTypeKeys[format])).join(' + ') || t('not_available');
+};
 
 /**
  * Date of an ISO timestamp in the selected interface language, or the "not
