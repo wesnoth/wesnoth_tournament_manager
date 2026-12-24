@@ -2863,6 +2863,78 @@ router.post('/tournaments/:id/teams/:teamId/replace-member', authMiddleware, asy
   }
 });
 
+/**
+ * Cancel a member replacement the invited player has not confirmed.
+ * `participantId` is the outgoing member, who becomes an accepted member again
+ * in the same position. The invited player's row is deleted rather than marked,
+ * because (tournament, user) is unique and the same player may be invited again.
+ *
+ * The outgoing member's row is locked first, as the confirmation does, so a
+ * simultaneous confirmation and cancellation cannot both succeed.
+ */
+router.delete('/tournaments/:id/teams/:teamId/replace-member/:participantId', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    const { id, teamId, participantId } = req.params;
+    const tournResult = await query('SELECT status FROM tournaments WHERE id = ?', [id]);
+    if (tournResult.rows.length === 0) {
+      return res.status(404).json({ success: false, error: 'Tournament not found' });
+    }
+    if (!(await isTournamentOrganizer(id, req.userId!))) {
+      return res.status(403).json({ success: false, error: 'Only tournament organizers can cancel a team member replacement' });
+    }
+    if (!['registration_closed', 'prepared', 'in_progress'].includes(tournResult.rows[0].status)) {
+      return res.status(400).json({ success: false, error: 'Team members cannot be replaced in the current tournament status' });
+    }
+
+    const connection = await pool.getConnection();
+    let invitedUserIds: string[];
+    try {
+      await connection.beginTransaction();
+      const [outgoing] = await connection.execute<any[]>(
+        `SELECT participation_status FROM tournament_participants
+         WHERE id = ? AND tournament_id = ? AND team_id = ? FOR UPDATE`,
+        [participantId, id, teamId]
+      );
+      if (outgoing[0]?.participation_status !== 'pending_replacement') {
+        await connection.rollback();
+        return res.status(409).json({ success: false, error: 'This team member has no replacement awaiting confirmation' });
+      }
+      const [invited] = await connection.execute<any[]>(
+        `SELECT id, user_id FROM tournament_participants
+         WHERE requested_replacement_of_id = ? AND participation_status = 'unconfirmed' FOR UPDATE`,
+        [participantId]
+      );
+      invitedUserIds = invited.map(row => row.user_id);
+      await connection.execute(
+        `DELETE FROM tournament_participants
+         WHERE requested_replacement_of_id = ? AND participation_status = 'unconfirmed'`,
+        [participantId]
+      );
+      await connection.execute(
+        `UPDATE tournament_participants SET participation_status = 'accepted' WHERE id = ?`,
+        [participantId]
+      );
+      await connection.commit();
+    } catch (cancelError) {
+      await connection.rollback();
+      throw cancelError;
+    } finally {
+      connection.release();
+    }
+
+    await auditStaffAction(req, 'TEAM_MEMBER_REPLACEMENT_CANCELLED', {
+      tournament_id: id,
+      team_id: teamId,
+      participant_id: participantId,
+      invited_user_ids: invitedUserIds,
+    });
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('Error cancelling member replacement:', error);
+    return res.status(500).json({ success: false, error: 'Failed to cancel the replacement' });
+  }
+});
+
 // Get system settings
 router.get('/system-settings', authMiddleware, adminMiddleware, async (req: AuthRequest, res) => {
   try {

@@ -5,12 +5,15 @@ import { api } from '../services/api';
 interface WithdrawalPreview {
   blocked_reason: string | null;
   replaceable: boolean;
+  group_moves_up: boolean;
   candidates: Array<{ entry_id: string; entry_name: string; rank_position: number | null }>;
 }
 
 interface WithdrawEntryModalProps {
   tournamentId: string;
   entry: { id: string; name: string };
+  /** Teams can also replace a single member, which the dialog points out. */
+  isTeam: boolean;
   onClose: () => void;
   /** Called after the withdrawal was stored; the modal does not close itself. */
   onWithdrawn: () => void;
@@ -24,7 +27,7 @@ const NOBODY = 'nobody';
  * for a phase it has not played in, the organizer also decides who takes its
  * place; the next-ranked entry of the same group is preselected.
  */
-const WithdrawEntryModal: React.FC<WithdrawEntryModalProps> = ({ tournamentId, entry, onClose, onWithdrawn }) => {
+const WithdrawEntryModal: React.FC<WithdrawEntryModalProps> = ({ tournamentId, entry, isTeam, onClose, onWithdrawn }) => {
   const { t } = useTranslation();
   const [preview, setPreview] = useState<WithdrawalPreview | null>(null);
   const [replacement, setReplacement] = useState(NOBODY);
@@ -74,10 +77,12 @@ const WithdrawEntryModal: React.FC<WithdrawEntryModalProps> = ({ tournamentId, e
         {!preview && !error && <p className="text-gray-600">{t('withdrawal.loading')}</p>}
         {blocked && <p className="mb-4 text-red-700">{t(`withdrawal.blocked_${blocked}`)}</p>}
         {preview && !blocked && <>
+          <p className="mb-3 text-sm text-gray-700">{t('withdrawal.scope')}{isTeam && ` ${t('withdrawal.scope_team')}`}</p>
           <ul className="mb-4 list-disc space-y-1 pl-5 text-sm text-gray-700">
             <li>{t('withdrawal.effect_series')}</li>
             <li>{t('withdrawal.effect_results')}</li>
             <li>{t('withdrawal.effect_future')}</li>
+            {preview.group_moves_up && <li>{t('withdrawal.effect_group')}</li>}
           </ul>
           {preview.replaceable && (preview.candidates.length > 0
             ? <label className="mb-4 block text-sm font-medium text-gray-700">

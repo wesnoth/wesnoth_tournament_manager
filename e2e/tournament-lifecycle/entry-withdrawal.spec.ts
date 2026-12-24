@@ -21,7 +21,7 @@ const organizerName = process.env.E2E_TOURNAMENT_ORGANIZER || 'Blair';
 const db = localStack.tournamentDb;
 const names = englishDefaultNames();
 
-interface Preview { blocked_reason: string | null; replaceable: boolean; candidates: Array<{ entry_id: string }> }
+interface Preview { blocked_reason: string | null; replaceable: boolean; group_moves_up: boolean; candidates: Array<{ entry_id: string }> }
 
 /** A started tournament with helpers that speak in initial seeds. */
 class Scenario {
@@ -81,7 +81,7 @@ class Scenario {
     const { data } = await uiRequest<Preview>(this.organizer, 'GET', '/tournaments/:id/entries/:entryId/withdrawal', {
       params: { id: this.id, entryId: this.entry(seed) },
     });
-    return { blocked: data.blocked_reason, replaceable: data.replaceable, candidates: data.candidates.map((row) => this.seed(row.entry_id)) };
+    return { blocked: data.blocked_reason, replaceable: data.replaceable, groupMovesUp: data.group_moves_up, candidates: data.candidates.map((row) => this.seed(row.entry_id)) };
   }
 
   /** `replacement`: a seed, `null` for nobody, or omitted when no choice is sent. */
@@ -143,7 +143,7 @@ test('Swiss: awards the open series, skips later pairings, and ranks withdrawn e
 
   await s.withdraw(1, undefined, { as: s.players[0], expectStatus: 403 });
   // Seed 5 sits out round 1, so there is no series to award.
-  expect(await s.preview(5)).toEqual({ blocked: null, replaceable: false, candidates: [] });
+  expect(await s.preview(5)).toEqual({ blocked: null, replaceable: false, groupMovesUp: true, candidates: [] });
   expect(await s.withdraw(5)).toMatchObject({ awarded_series: 0, replacement_entry_id: null });
   expect(await s.withdraw(3)).toMatchObject({ awarded_series: 1 });
   expect(await s.withdraw(3, undefined, { expectStatus: 409 })).toMatchObject({ reason: 'already_withdrawn' });
@@ -239,7 +239,7 @@ test('substitution in a prepared phase: same group only, then two withdrawn entr
   expect(await s.statuses()).toMatchObject({ 4: 'active', 5: 'eliminated', 6: 'eliminated' });
   expect((await s.preview(6)).blocked).toBe('not_in_play');
 
-  expect(await s.preview(4)).toEqual({ blocked: null, replaceable: true, candidates: [5] });
+  expect(await s.preview(4)).toEqual({ blocked: null, replaceable: true, groupMovesUp: false, candidates: [5] });
   expect(await s.withdraw(4, undefined, { expectStatus: 409 })).toMatchObject({ reason: 'replacement_required' });
   expect(await s.withdraw(4, 6, { expectStatus: 409 })).toMatchObject({ reason: 'replacement_invalid' });
   await s.withdraw(4, 5);
@@ -248,7 +248,7 @@ test('substitution in a prepared phase: same group only, then two withdrawn entr
 
   // The substitute withdraws too and nobody is left in group A; then the
   // organizer declines the available substitute for seed 2.
-  expect(await s.preview(5)).toEqual({ blocked: null, replaceable: true, candidates: [] });
+  expect(await s.preview(5)).toEqual({ blocked: null, replaceable: true, groupMovesUp: false, candidates: [] });
   expect(await s.withdraw(5)).toMatchObject({ awarded_series: 0 });
   expect((await s.preview(2)).candidates).toEqual([6]);
   expect(await s.withdraw(2, null)).toMatchObject({ awarded_series: 0 });
@@ -286,7 +286,7 @@ test('substitution in a running phase: chosen by the organizer, and only before 
 
   // Seed 1 has now played, so its place can no longer be taken.
   await s.win(1, 4);
-  expect(await s.preview(1)).toEqual({ blocked: null, replaceable: false, candidates: [] });
+  expect(await s.preview(1)).toEqual({ blocked: null, replaceable: false, groupMovesUp: false, candidates: [] });
   expect(await s.withdraw(1)).toMatchObject({ awarded_series: 1, tournament_completed: true });
   expect(s.placements()).toEqual([4, 1]);
   const [series] = runSql(`SELECT entry1_wins, entry2_wins FROM ${db}.tournament_series WHERE id = ${sqlLiteral(game.series_id)};`);
@@ -299,7 +299,7 @@ test('a qualifier who withdraws before the next phase exists lets its group move
   const [groupA] = leagues.groups;
   await s.playAll(leagues.id, groupA.id);
   expect(s.ranking(groupA.id)).toEqual([1, 4, 5]);
-  expect(await s.preview(1)).toEqual({ blocked: null, replaceable: false, candidates: [] });
+  expect(await s.preview(1)).toEqual({ blocked: null, replaceable: false, groupMovesUp: true, candidates: [] });
   await s.withdraw(1);
   expect(s.ranking(groupA.id)).toEqual([4, 5, 1]);
   await s.playAll(leagues.id);

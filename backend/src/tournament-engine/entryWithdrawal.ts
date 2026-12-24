@@ -44,6 +44,8 @@ export interface WithdrawalPreview {
   blocked_reason: WithdrawalBlockReason | null;
   /** The entry holds a place in a phase it has not played in, so someone may take it. */
   replaceable: boolean;
+  /** The entry leaves a league or Swiss group whose other entries move up; nobody takes its place. */
+  group_moves_up: boolean;
   /** Possible substitutes, best ranked first. */
   candidates: Array<{ entry_id: string; entry_name: string; rank_position: number | null }>;
 }
@@ -184,7 +186,7 @@ async function planWithdrawal(
   const position = positions.get(entryId);
   if (!tournaments.length || !position) throw new WithdrawalEntryNotFoundError();
   const blocked = (reason: WithdrawalBlockReason) => ({
-    preview: { blocked_reason: reason, replaceable: false, candidates: [] }, latest: position.latest,
+    preview: { blocked_reason: reason, replaceable: false, group_moves_up: false, candidates: [] }, latest: position.latest,
   });
   if (tournaments[0].status !== 'in_progress') return blocked('not_running');
   if (position.status === 'withdrawn') return blocked('already_withdrawn');
@@ -206,8 +208,13 @@ async function planWithdrawal(
     [tournamentId, entryId, entryId]
   );
   if (Number(replays[0].count) > 0) return blocked('pending_replay');
+  const replacement = await loadReplacement(connection, entryId, position.latest);
   return {
-    preview: { blocked_reason: null, ...await loadReplacement(connection, entryId, position.latest) },
+    preview: {
+      blocked_reason: null,
+      group_moves_up: !replacement.replaceable && position.latest !== null && position.latest.format !== 'single_elimination',
+      ...replacement,
+    },
     latest: position.latest,
   };
 }

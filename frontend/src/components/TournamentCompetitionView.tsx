@@ -815,10 +815,8 @@ const TournamentCompetitionView: React.FC<Props> = ({
           const loserName = winnerIsEntry1 ? decision.entry2_name : decision.entry1_name;
           const winnerScore = winnerIsEntry1 ? decision.entry1_wins : decision.entry2_wins;
           const loserScore = winnerIsEntry1 ? decision.entry2_wins : decision.entry1_wins;
-          const actionLabel = decision.organizer_action === 'forfeit'
-            ? t('competition.action_forfeit')
-            : decision.organizer_action === 'withdrawal'
-              ? t('competition.action_withdrawal')
+          const actionLabel = decision.organizer_action === 'withdrawal'
+            ? t('competition.action_withdrawal')
             : decision.organizer_action === 'legacy_admin_decision'
               ? t('competition.action_legacy')
               : t('competition.action_awarded');

@@ -19,6 +19,8 @@ interface TournamentTeamsListProps {
   actions: ParticipantRowActions;
   onRename: (team: TournamentTeam) => void;
   onSubstitute: (team: TournamentTeam, member: TournamentTeamMember) => void;
+  /** Undo a replacement the invited player has not confirmed; `member` is the outgoing one. */
+  onCancelSubstitution: (team: TournamentTeam, member: TournamentTeamMember) => void;
 }
 
 /**
@@ -37,6 +39,7 @@ const TournamentTeamsList: React.FC<TournamentTeamsListProps> = ({
   actions,
   onRename,
   onSubstitute,
+  onCancelSubstitution,
 }) => {
   const { t } = useTranslation();
   const canRenameTeam = (team: TournamentTeam) => canManageParticipants || (userTeamId !== null && team.id === userTeamId);
@@ -116,6 +119,7 @@ const TournamentTeamsList: React.FC<TournamentTeamsListProps> = ({
                             style={{ backgroundColor: getParticipationStatusColor(member.participation_status || 'pending') }}
                           >
                             {member.participation_status === 'unconfirmed' ? t('teams.status_unconfirmed') :
+                           member.participation_status === 'pending_replacement' ? t('teams.status_being_replaced') :
                            member.participation_status === 'accepted' ? t('teams.status_accepted') : t('pending')}
                         </span>
                       </td>
@@ -165,6 +169,15 @@ const TournamentTeamsList: React.FC<TournamentTeamsListProps> = ({
                               onClick={() => onSubstitute(team, member)}
                             >
                               {t('teams.substitute')}
+                            </button>
+                          )}
+                          {isOrganizer && ['registration_closed', 'prepared', 'in_progress'].includes(tournament.status || '') && member.participation_status === 'pending_replacement' && (
+                            <button
+                              data-help-id="action-cancel-team-member-replacement"
+                              className="px-3 py-1 bg-red-600 text-white rounded text-xs hover:bg-red-700 transition-colors"
+                              onClick={() => onCancelSubstitution(team, member)}
+                            >
+                              {t('teams.cancel_replacement')}
                             </button>
                           )}
                           {/* Remove participant — self, organizer, admin, moderator; only before tournament starts */}
