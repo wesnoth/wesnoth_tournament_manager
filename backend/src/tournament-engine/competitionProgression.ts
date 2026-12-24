@@ -10,6 +10,7 @@ import { compileNextPhaseCompetition, resolveEliminationByes } from './competiti
 import {
   opponentMatchPercentage, orderEliminationStandings, orderThirdPlaceStandings, orderWithdrawnLast, selectSwissByeEntry,
 } from './pairingAlgorithms.js';
+import { DomainError } from '../utils/clientError.js';
 
 export interface PhaseGameResultMetadata {
   map: string | null;
@@ -329,6 +330,14 @@ async function createSwissRoundPairings(connection: any, roundId: string, bestOf
 }
 
 /** How an organizer resolved a series without a played game. */
+/** A result was sent for a phase that is prepared but not started yet. */
+export class PhaseNotStartedError extends DomainError {
+  constructor() {
+    super('The phase of this game has not started');
+    this.name = 'PhaseNotStartedError';
+  }
+}
+
 export type OrganizerAction = 'admin_award' | 'forfeit' | 'withdrawal';
 
 /** Rounds and phase closed by one transaction, for the post-commit follow-up. */
@@ -575,7 +584,7 @@ async function applyGameResult(
   const [rows] = await connection.execute<any[]>(
     `SELECT games.*, series.id AS series_id, series.wins_required, series.entry1_wins, series.entry2_wins,
             rounds.id AS round_id, rounds.round_number, groups.id AS group_id,
-            phases.id AS phase_id, phases.format, phases.phase_order
+            phases.id AS phase_id, phases.format, phases.phase_order, phases.status AS phase_status
      FROM tournament_games games
      JOIN tournament_series series ON series.id = games.series_id
      JOIN tournament_phase_rounds rounds ON rounds.id = series.round_id
@@ -587,6 +596,9 @@ async function applyGameResult(
   if (!rows.length) throw new Error('Tournament game not found');
   const game = rows[0];
   if (game.status === 'completed') throw new Error('Tournament game result is already recorded');
+  // The games of a prepared phase already exist, but its pairings can still
+  // change (a qualifier may withdraw) until an organizer starts it.
+  if (game.phase_status === 'ready') throw new PhaseNotStartedError();
   if (![game.entry1_id, game.entry2_id].includes(winnerEntryId)) throw new Error('Winner is not part of this game');
   if (metadata) {
     await connection.execute(

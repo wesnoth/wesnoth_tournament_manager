@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { TournamentFormatDefinition } from '../../frontend/src/types/tournament';
 import { buildPhaseDefinition, newDefinitionId } from '../../frontend/src/utils/tournamentFormatTemplates';
-import { signIn } from '../support/uiApi';
+import { signIn, uiRequest } from '../support/uiApi';
 import {
   closePrepareStart, competition, createTournament, englishDefaultNames, entriesBySeed, finalResults,
   groupSeries, groupStandings, legacyFieldWrites, noLegacyWrites, phaseGames, pickPlayers, recordWinner,
@@ -94,6 +94,18 @@ test('a Top Cut feeding a Grand final stops before its own final', async () => {
     [1, [1, 4]], [1, [2, 3]],
   ]);
   expect(seriesBestOf(topCutGroup)).toEqual([[1, 1], [1, 1]]);
+
+  // The semifinals exist, but no result is accepted until the phase starts.
+  const [unstarted] = await pendingIn(topCut.id);
+  const notStarted = { error: 'The phase of this game has not started' };
+  expect((await uiRequest(organizer, 'POST', '/tournaments/:id/games/:gameId/result', {
+    params: { id: tournamentId, gameId: unstarted.game_id }, body: { winner_entry_id: unstarted.entry1_id }, expectStatus: 409,
+  })).data).toEqual(notStarted);
+  expect((await uiRequest(organizer, 'POST', '/tournaments/:id/series/:seriesId/admin-decision', {
+    params: { id: tournamentId, seriesId: unstarted.series_id },
+    body: { winner_entry_id: unstarted.entry1_id, action: 'forfeit' }, expectStatus: 409,
+  })).data).toEqual(notStarted);
+  expect(groupSeries(topCutGroup).map((series) => series.status)).toEqual(['ready', 'ready']);
 
   await startPhase(organizer, tournamentId, topCut.id);
   const semifinals = await pendingIn(topCut.id);

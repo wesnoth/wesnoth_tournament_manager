@@ -397,9 +397,13 @@ const TournamentCompetitionView: React.FC<Props> = ({
         setDetails(Object.fromEntries(loaded));
         const gameResponses = await Promise.all(uniquePhases.map(phase => api.get(`/tournaments/${tournamentId}/phases/${phase.phase_id}/games`)));
         // A game is cancelled when both of its entries withdrew: it will never
-        // be played, so it must not be listed as pending.
+        // be played, so it must not be listed as pending. The games of a phase
+        // that is prepared but not started cannot be played yet either; only
+        // results stored there before the server rejected them are kept.
+        const unstartedPhaseIds = new Set(uniquePhases.filter(phase => phase.phase_status === 'ready').map(phase => phase.phase_id));
         setGames(gameResponses.flatMap(response => response.data.games || [])
-          .filter((game: any) => game.status !== 'cancelled'));
+          .filter((game: any) => game.status !== 'cancelled'
+            && (isCompetitionGameCompleted(game) || !unstartedPhaseIds.has(game.phase_id))));
         setAdministrativeDecisions(gameResponses.flatMap(response => response.data.administrative_decisions || []));
       } catch (loadError: any) {
         setError(loadError.response?.data?.error || t('competition.error_load'));
@@ -712,7 +716,7 @@ const TournamentCompetitionView: React.FC<Props> = ({
             const thirdPlaceSeries = groupSeries.find(item => item.series_role === 'third_place');
             const thirdPlaceStatus = thirdPlaceSeries?.status === 'completed' ? 'completed'
               : thirdPlaceSeries?.status === 'in_progress' ? 'in_progress'
-                : thirdPlaceSeries?.status === 'ready' ? 'ready' : 'waiting';
+                : thirdPlaceSeries?.status === 'ready' && phase.phase_status !== 'ready' ? 'ready' : 'waiting';
             const thirdPlaceStyles = {
               completed: 'border-green-300 bg-white',
               in_progress: 'border-yellow-300 bg-yellow-50',
@@ -735,7 +739,7 @@ const TournamentCompetitionView: React.FC<Props> = ({
                           ? 'completed'
                           : item.status === 'in_progress'
                             ? 'in_progress'
-                            : item.status === 'ready'
+                            : item.status === 'ready' && phase.phase_status !== 'ready'
                               ? 'ready'
                               : 'waiting';
                         const statusStyles = {

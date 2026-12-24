@@ -13,6 +13,7 @@ import type { TournamentFormatDefinition } from '../tournament-engine/types.js';
 import { pool, query } from '../config/database.js';
 import {
   finalizeTournamentFromPhase,
+  PhaseNotStartedError,
   orientPhaseGameMetadata,
   phaseGameDisplayMetadata,
   recordPhaseGameResult,
@@ -615,6 +616,7 @@ router.post('/:id/games/:gameId/result', authMiddleware, async (req: AuthRequest
       typeof req.body.match_id === 'string' ? req.body.match_id : null
     ));
   } catch (error: any) {
+    if (error instanceof PhaseNotStartedError) return res.status(409).json({ error: error.message });
     if (isClientSafeError(error) && (error.message?.includes('not found'))) return res.status(404).json({ error: error.message });
     if (isClientSafeError(error) && (error.message?.includes('already') || error.message?.includes('not part'))) return res.status(409).json({ error: error.message });
     console.error('Record phase game result error:', error);
@@ -936,6 +938,7 @@ router.post('/:id/series/:seriesId/admin-decision', authMiddleware, async (req: 
     });
     return res.json({ ...result, organizer_action: action });
   } catch (error: any) {
+    if (error instanceof PhaseNotStartedError) return res.status(409).json({ error: error.message });
     if (isClientSafeError(error) && (error.message?.includes('not found'))) return res.status(404).json({ error: error.message });
     if (isClientSafeError(error) && (error.message?.includes('already') || error.message?.includes('not part'))) {
       return res.status(409).json({ error: error.message });
