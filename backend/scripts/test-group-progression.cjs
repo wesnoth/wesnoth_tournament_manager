@@ -36,6 +36,8 @@ async function scenario(order, otherGroupActive) {
     async execute(statement, args = []) {
       const sql = statement.replace(/\s+/g, ' ').trim();
       if (sql.startsWith('SELECT id FROM tournaments')) return [[{ id: 't' }]];
+      // Nobody withdrew, so settling withdrawals must stop after this check.
+      if (sql.startsWith('SELECT COUNT(*) AS count FROM tournament_entries')) return [[{ count: 0 }]];
       if (sql.startsWith('SELECT games.*')) {
         current = rounds.find(round => round.id === args[0]);
         return [[{ id: current.id, status: current.seriesStatus === 'completed' ? 'completed' : 'pending',

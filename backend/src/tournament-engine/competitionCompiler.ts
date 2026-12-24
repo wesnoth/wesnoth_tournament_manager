@@ -189,7 +189,8 @@ async function compileElimination(
   configuredSize: number | null,
   thirdPlace: boolean,
   directPlacements: DirectPassRow[] = [],
-  qualifierCount: number | null = null
+  qualifierCount: number | null = null,
+  plannedSize = 0
 ): Promise<void> {
   if (configuredSize && entryIds.length + directPlacements.length > configuredSize) {
     throw new Error(`Group ${group.id} has more entries than its configured bracket size`);
@@ -201,7 +202,10 @@ async function compileElimination(
   if (configuredSize && directBracketDemand > configuredSize) {
     throw new Error(`Direct pass position exceeds the configured bracket size for group ${group.id}`);
   }
-  const minimumSize = Math.max(2, configuredSize || (entryIds.length + directPlacements.length), directBracketDemand);
+  // plannedSize is the size before withdrawn entries were left out. Seeds keep
+  // their mapped number, so sizing by the remaining entries alone could drop
+  // the highest seeds from the bracket instead of leaving byes.
+  const minimumSize = Math.max(2, configuredSize || (entryIds.length + directPlacements.length), directBracketDemand, plannedSize);
   const bracketSize = 2 ** Math.ceil(Math.log2(minimumSize));
   // A bracket feeding a later phase stops once only its qualifiers survive
   // (see eliminationRoundsToPlay). Every round-indexed rule below, including
@@ -329,7 +333,8 @@ async function compileGroup(
   phase: PhaseRow,
   group: GroupRow,
   entryIds: string[],
-  directPlacements: DirectPassRow[] = []
+  directPlacements: DirectPassRow[] = [],
+  plannedSize = 0
 ): Promise<void> {
   const [overrides] = await connection.execute<any[]>(
     `SELECT * FROM tournament_phase_round_overrides WHERE phase_id = ?`,
@@ -361,12 +366,16 @@ async function compileGroup(
       : [[]];
     const qualifierCount = qualifierRows[0]?.qualifier_count == null ? null : Number(qualifierRows[0].qualifier_count);
     await compileElimination(connection, phase, group, entryIds, overrides, settings[0]?.bracket_size ?? null, thirdPlace,
-      directPlacements, qualifierCount);
+      directPlacements, qualifierCount, plannedSize);
   }
 }
 
-/** Resolve structural byes and propagate their winners until every playable series is ready. */
-async function resolveEliminationByes(connection: PoolConnection, groupId: string): Promise<void> {
+/**
+ * Resolve structural byes and propagate their winners until every playable
+ * series is ready. Also run while a bracket is played, after a series between
+ * two withdrawn entries was cancelled: its parent then has a known empty slot.
+ */
+export async function resolveEliminationByes(connection: PoolConnection, groupId: string): Promise<void> {
   for (let pass = 0; pass < 32; pass += 1) {
     const [rows] = await connection.execute<any[]>(
       `SELECT s.id, s.status,
@@ -666,26 +675,34 @@ export async function compileNextPhaseCompetition(tournamentId: string, complete
       const [ruleCountRows] = await connection.execute<any[]>(
         `SELECT COUNT(*) AS count FROM tournament_advancement_rules WHERE target_group_id = ?`, [group.id]
       );
-      const [qualifiers] = await connection.execute<any[]>(
-        `SELECT standings.entry_id, rules.target_seed
+      const [qualifierRows] = await connection.execute<any[]>(
+        `SELECT standings.entry_id, rules.target_seed, entries.status AS entry_status
          FROM tournament_advancement_rules rules
          JOIN tournament_phase_standings standings
            ON standings.group_id = rules.source_group_id AND standings.rank_position = rules.source_rank
+         JOIN tournament_entries entries ON entries.id = standings.entry_id
          WHERE rules.target_group_id = ?
          ORDER BY rules.target_seed`,
         [group.id]
       );
-      if (qualifiers.length !== Number(ruleCountRows[0].count)) {
+      if (qualifierRows.length !== Number(ruleCountRows[0].count)) {
         throw new Error(`Advancement into group ${group.id} references a source rank without an entry`);
       }
-      const [directPasses] = await connection.execute<any[]>(
-        `SELECT entries.id AS entry_id, assignments.direct_round_number AS round_number,
+      const [directPassRows] = await connection.execute<any[]>(
+        `SELECT entries.id AS entry_id, entries.status AS entry_status, assignments.direct_round_number AS round_number,
                 assignments.direct_series_position AS series_position, assignments.direct_slot_number AS slot_number
          FROM tournament_phase_entry_assignments assignments
          JOIN tournament_entries entries ON entries.tournament_id = ?
            AND entries.participant_id <=> assignments.participant_id AND entries.team_id <=> assignments.team_id
          WHERE assignments.group_id = ? AND assignments.assignment_type = 'direct_pass'
          ORDER BY assignments.id`, [tournamentId, group.id]);
+      // Withdrawn entries rank behind the active ones of their group, so one
+      // holds a qualifying rank only when nobody was left to move up. Its slot
+      // stays empty and the opponent advances; any other missing rank is still
+      // an error (checked above).
+      const qualifiers = qualifierRows.filter(row => row.entry_status !== 'withdrawn');
+      const directPasses = directPassRows.filter(row => row.entry_status !== 'withdrawn');
+      const hasWithdrawals = qualifiers.length + directPasses.length < qualifierRows.length + directPassRows.length;
       if (new Set([...qualifiers.map(row => row.entry_id), ...directPasses.map(row => row.entry_id)]).size
           !== qualifiers.length + directPasses.length) {
         throw new Error(`An entry cannot qualify normally and receive a direct pass into group ${group.id}`);
@@ -694,14 +711,16 @@ export async function compileNextPhaseCompetition(tournamentId: string, complete
         ...qualifiers.map(row => ({ entry_id: row.entry_id, target_seed: Number(row.target_seed) })),
         ...directPasses.map(row => ({ entry_id: row.entry_id, target_seed: null })),
       ];
-      if (allEntries.length < 2) throw new Error(`Advancement did not produce enough entries for group ${group.id}`);
+      // With withdrawals a group may keep a single entry. It is compiled with
+      // byes only and closes when the phase starts (settleWithdrawnEntries).
+      if (allEntries.length < 2 && !hasWithdrawals) throw new Error(`Advancement did not produce enough entries for group ${group.id}`);
       if (phase.format === 'single_elimination' && directPasses.some(pass => !pass.round_number || !pass.series_position || !pass.slot_number)) {
         throw new Error(`Elimination direct passes must specify an exact round, series, and slot for group ${group.id}`);
       }
       if (phase.format !== 'single_elimination' && directPasses.some(pass => pass.round_number || pass.series_position || pass.slot_number)) {
         throw new Error(`Round-robin and Swiss direct passes can only target a group, not a match slot`);
       }
-      const nextSeed = Math.max(0, ...qualifiers.map(row => Number(row.target_seed)));
+      const nextSeed = Math.max(0, ...qualifierRows.map(row => Number(row.target_seed)));
       for (const [index, entrant] of allEntries.entries()) {
         const seed = entrant.target_seed ?? (phase.format === 'single_elimination' ? null : nextSeed + index - qualifiers.length + 1);
         await connection.execute(
@@ -721,7 +740,11 @@ export async function compileNextPhaseCompetition(tournamentId: string, complete
       const competitionEntries = phase.format === 'single_elimination'
         ? orderedEntries
         : [...orderedEntries, ...directPasses.map(row => row.entry_id)];
-      await compileGroup(connection, phase, group, competitionEntries, directPasses);
+      const plannedSize = hasWithdrawals
+        ? Math.max(qualifierRows.length + directPassRows.length,
+          ...directPassRows.map(row => Number(row.series_position || 0) * (2 ** Number(row.round_number || 0))))
+        : 0;
+      await compileGroup(connection, phase, group, competitionEntries, directPasses, plannedSize);
       await connection.execute(`UPDATE tournament_phase_groups SET status = 'ready' WHERE id = ?`, [group.id]);
     }
     await connection.execute(`UPDATE tournament_phases SET status = 'ready' WHERE id = ?`, [phase.id]);

@@ -30,7 +30,7 @@ export interface FaultOptions {
   name: string;
   /** Table whose `BEFORE <event>` trigger raises the error. */
   table: 'replays' | 'users_extension' | 'tournaments' | 'faction_map_statistics_history'
-    | 'global_stats_recalculation_jobs' | 'tournament_advancement_rules';
+    | 'global_stats_recalculation_jobs' | 'tournament_advancement_rules' | 'tournament_series';
   /** Statement that fires the trigger; default UPDATE. INSERT triggers have no OLD row. */
   event?: 'UPDATE' | 'INSERT';
   /** SQL condition over OLD/NEW that selects the targeted row. */

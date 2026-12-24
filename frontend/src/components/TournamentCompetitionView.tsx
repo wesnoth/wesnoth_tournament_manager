@@ -396,7 +396,10 @@ const TournamentCompetitionView: React.FC<Props> = ({
         }));
         setDetails(Object.fromEntries(loaded));
         const gameResponses = await Promise.all(uniquePhases.map(phase => api.get(`/tournaments/${tournamentId}/phases/${phase.phase_id}/games`)));
-        setGames(gameResponses.flatMap(response => response.data.games || []));
+        // A game is cancelled when both of its entries withdrew: it will never
+        // be played, so it must not be listed as pending.
+        setGames(gameResponses.flatMap(response => response.data.games || [])
+          .filter((game: any) => game.status !== 'cancelled'));
         setAdministrativeDecisions(gameResponses.flatMap(response => response.data.administrative_decisions || []));
       } catch (loadError: any) {
         setError(loadError.response?.data?.error || t('competition.error_load'));
@@ -683,7 +686,7 @@ const TournamentCompetitionView: React.FC<Props> = ({
               {groupFeedback?.id === group.id && <p role="status" className={`px-4 py-2 text-sm ${groupFeedback.failed ? 'text-red-700' : 'text-green-700'}`}>{groupFeedback.text}</p>}
               <div className="overflow-x-auto"><table className="w-full bg-white text-sm">
                 <thead><tr className="bg-gray-100"><th className="p-2 text-left">{t('competition.col_position')}</th><th className="p-2 text-left">{t('competition.col_entry')}</th><th className="p-2">{t('competition.col_played')}</th><th className="p-2">{t('competition.col_wins')}</th><th className="p-2">{t('competition.col_losses')}</th><th className="p-2">{t('label_points')}</th><th className="p-2">OMP</th><th className="p-2">GWP</th><th className="p-2">OGP</th></tr></thead>
-                <tbody>{group.rows.map((row: any) => <tr key={row.entry_id} className="border-t"><td className="p-2">{row.rank_position || '—'}</td><td className="p-2 font-medium"><TournamentEntryName name={row.entry_name} userId={row.entry_user_id} members={row.entry_members} /></td><td className="p-2 text-center">{row.matches_played}</td><td className="p-2 text-center">{row.wins}</td><td className="p-2 text-center">{row.losses}</td><td className="p-2 text-center font-semibold">{row.points}</td><td className="p-2 text-center">{row.omp}</td><td className="p-2 text-center">{row.gwp}</td><td className="p-2 text-center">{row.ogp}</td></tr>)}</tbody>
+                <tbody>{group.rows.map((row: any) => <tr key={row.entry_id} className="border-t"><td className="p-2">{row.rank_position || '—'}</td><td className="p-2 font-medium"><TournamentEntryName name={row.entry_name} userId={row.entry_user_id} members={row.entry_members} />{row.entry_status === 'withdrawn' && <span className="ml-2 rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">{t('overall_standings.status_withdrawn')}</span>}</td><td className="p-2 text-center">{row.matches_played}</td><td className="p-2 text-center">{row.wins}</td><td className="p-2 text-center">{row.losses}</td><td className="p-2 text-center font-semibold">{row.points}</td><td className="p-2 text-center">{row.omp}</td><td className="p-2 text-center">{row.gwp}</td><td className="p-2 text-center">{row.ogp}</td></tr>)}</tbody>
               </table></div>
             </article>)}
           </div>}
@@ -810,6 +813,8 @@ const TournamentCompetitionView: React.FC<Props> = ({
           const loserScore = winnerIsEntry1 ? decision.entry2_wins : decision.entry1_wins;
           const actionLabel = decision.organizer_action === 'forfeit'
             ? t('competition.action_forfeit')
+            : decision.organizer_action === 'withdrawal'
+              ? t('competition.action_withdrawal')
             : decision.organizer_action === 'legacy_admin_decision'
               ? t('competition.action_legacy')
               : t('competition.action_awarded');

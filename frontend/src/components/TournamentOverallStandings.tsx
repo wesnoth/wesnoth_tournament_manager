@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../services/api';
 import TournamentEntryName from './TournamentEntryName';
+import WithdrawEntryModal from './WithdrawEntryModal';
 
 interface PhaseHistory {
   phase_id: string;
@@ -32,12 +33,22 @@ interface OverallStanding {
   entry_members?: Array<{ user_id: string; nickname: string }> | string | null;
   entry_name: string;
   placement: number;
-  status: 'champion' | 'runner_up' | 'third_place' | 'active' | 'eliminated';
+  status: 'champion' | 'runner_up' | 'third_place' | 'active' | 'eliminated' | 'withdrawn';
+  /** Also set when a podium status hides the withdrawn one. */
+  withdrawn?: boolean;
+  can_withdraw?: boolean;
   outcome: string;
   history: PhaseHistory[];
 }
 
-interface Props { tournamentId: string; refreshKey?: number }
+interface Props {
+  tournamentId: string;
+  refreshKey?: number;
+  /** Organizers may withdraw entries that are still in play. */
+  canManage?: boolean;
+  /** Called after a withdrawal, which can also finish the tournament. */
+  onChanged?: () => void;
+}
 
 const statusStyle: Record<OverallStanding['status'], string> = {
   champion: 'bg-yellow-100 text-yellow-900 border-yellow-300',
@@ -45,14 +56,16 @@ const statusStyle: Record<OverallStanding['status'], string> = {
   third_place: 'bg-amber-100 text-amber-900 border-amber-300',
   active: 'bg-blue-100 text-blue-800 border-blue-300',
   eliminated: 'bg-gray-100 text-gray-700 border-gray-300',
+  withdrawn: 'bg-red-100 text-red-800 border-red-300',
 };
 
 /** Summarize every entry's progression across the phase graph. */
-const TournamentOverallStandings: React.FC<Props> = ({ tournamentId, refreshKey = 0 }) => {
+const TournamentOverallStandings: React.FC<Props> = ({ tournamentId, refreshKey = 0, canManage = false, onChanged }) => {
   const { t } = useTranslation();
   const [standings, setStandings] = useState<OverallStanding[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [withdrawing, setWithdrawing] = useState<{ id: string; name: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -82,6 +95,7 @@ const TournamentOverallStandings: React.FC<Props> = ({ tournamentId, refreshKey 
     const furthest = standing.history[standing.history.length - 1];
     if (!furthest) return t('overall_standings.outcome_registered');
     const names = { phase: furthest.phase_name, group: furthest.group_name };
+    if (standing.status === 'withdrawn') return t('overall_standings.outcome_withdrawn', names);
     if (furthest.eliminated_round) {
       return t('overall_standings.outcome_eliminated_round', { ...names, round: furthest.eliminated_round });
     }
@@ -111,7 +125,15 @@ const TournamentOverallStandings: React.FC<Props> = ({ tournamentId, refreshKey 
         <tbody>{standings.map(standing => <tr data-help-id="region-tournament-overall-standing" key={standing.entry_id} className={`border-b ${standing.status === 'champion' ? 'bg-yellow-50' : standing.status === 'runner_up' ? 'bg-slate-50' : 'hover:bg-gray-50'}`}>
           <td className="px-4 py-3 text-xl font-bold text-gray-800">{standing.placement}</td>
           <td className="px-4 py-3 font-semibold text-gray-900"><TournamentEntryName name={standing.entry_name} userId={standing.entry_user_id} members={standing.entry_members} /></td>
-          <td className="px-4 py-3"><span className={`inline-block rounded-full border px-3 py-1 text-xs font-semibold ${statusStyle[standing.status]}`}>{t(`overall_standings.status_${standing.status}`)}</span></td>
+          <td className="px-4 py-3"><span className={`inline-block rounded-full border px-3 py-1 text-xs font-semibold ${statusStyle[standing.status]}`}>{t(`overall_standings.status_${standing.status}`)}</span>
+            {standing.withdrawn && standing.status !== 'withdrawn' && <span className={`ml-1 inline-block rounded-full border px-3 py-1 text-xs font-semibold ${statusStyle.withdrawn}`}>{t('overall_standings.status_withdrawn')}</span>}
+            {canManage && standing.can_withdraw && <button
+              type="button"
+              data-help-id="action-withdraw-tournament-entry"
+              onClick={() => setWithdrawing({ id: standing.entry_id, name: standing.entry_name })}
+              className="mt-2 block rounded border border-red-600 bg-red-50 px-2 py-1 text-xs font-semibold text-red-800 hover:bg-red-100"
+            >{t('withdrawal.action')}</button>}
+          </td>
           <td className="px-4 py-3 text-gray-700">{describeOutcome(standing)}</td>
           <td className="px-4 py-3">
             <div className="flex min-w-80 flex-wrap items-center gap-2">
@@ -131,6 +153,12 @@ const TournamentOverallStandings: React.FC<Props> = ({ tournamentId, refreshKey 
         </tr>)}</tbody>
       </table>
     </div>}
+    {withdrawing && <WithdrawEntryModal
+      tournamentId={tournamentId}
+      entry={withdrawing}
+      onClose={() => setWithdrawing(null)}
+      onWithdrawn={() => { setWithdrawing(null); onChanged?.(); }}
+    />}
   </section>;
 };
 

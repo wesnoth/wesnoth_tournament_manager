@@ -828,7 +828,12 @@ const handleConfirmDelete = async () => {
 
       {activeTab === 'tournamentStandings' && tournament && (
         <div className="mb-8 mt-6">
-          <TournamentOverallStandings tournamentId={tournament.id} refreshKey={tabRefreshKey} />
+          <TournamentOverallStandings
+            tournamentId={tournament.id}
+            refreshKey={tabRefreshKey}
+            canManage={isOrganizer}
+            onChanged={() => { void fetchTournamentData(); setTabRefreshKey(value => value + 1); }}
+          />
         </div>
       )}
 
