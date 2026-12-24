@@ -87,6 +87,7 @@ async function scenario(order, otherGroupActive) {
     },
     './competitionCompiler.js': { compileNextPhaseCompetition: async () => { phasesCompiled++; return true; } },
     './pairingAlgorithms.js': pairingAlgorithms,
+    '../utils/clientError.js': { DomainError: Error },
   };
   vm.runInNewContext(compiled, { exports, require: name => {
     assert.ok(name in dependencies, `Unexpected dependency: ${name}`);
