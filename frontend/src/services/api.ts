@@ -247,6 +247,9 @@ export const tournamentService = {
     api.put(`/tournaments/${tournamentId}/teams/${teamId}/rename`, { name }),
   removeParticipant: (tournamentId: string, participantId: string) =>
     api.delete(`/tournaments/${tournamentId}/participants/${participantId}`),
+  /** `participantId` is the member being replaced, not the invited player. */
+  cancelTeamReplacement: (tournamentId: string, teamId: string, participantId: string) =>
+    api.delete(`/admin/tournaments/${tournamentId}/teams/${teamId}/replace-member/${participantId}`),
 };
 
 export const adminService = {

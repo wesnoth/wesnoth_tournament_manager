@@ -14,6 +14,7 @@ const participationStatusColors: Record<string, string> = {
   pending: '#FFC107',
   unconfirmed: '#2196F3',
   accepted: '#4CAF50',
+  pending_replacement: '#FF9800',
   denied: '#f44336',
   cancelled: '#999',
 };

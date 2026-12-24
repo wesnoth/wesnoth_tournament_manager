@@ -624,6 +624,20 @@ const handleConfirmDelete = async () => {
     }
   };
 
+  const handleCancelReplacement = async (teamId: string, participantId: string, nickname: string) => {
+    if (!tournament || !window.confirm(t('teams.confirm_cancel_replacement', { nickname }))) return;
+    try {
+      await tournamentService.cancelTeamReplacement(tournament.id, teamId, participantId);
+      setSuccess(t('teams.replacement_cancelled', { nickname }));
+      setTimeout(() => setSuccess(''), 3000);
+    } catch (err: any) {
+      setError(err.response?.data?.error || t('teams.error_cancel_replacement'));
+      setTimeout(() => setError(''), 4000);
+    }
+    // Also after a conflict: the invited player may have confirmed meanwhile.
+    fetchTournamentData();
+  };
+
   const participantActions: ParticipantRowActions = {
     onAccept: handleAcceptParticipant,
     onReject: handleRejectParticipant,
@@ -791,6 +805,7 @@ const handleConfirmDelete = async () => {
               actions={participantActions}
               onRename={(team) => setRenameTeam({ id: team.id, name: team.nickname })}
               onSubstitute={(team) => setReplacement({ teamId: team.id, teamMembers: team.members_with_elo || [] })}
+              onCancelSubstitution={(team, member) => void handleCancelReplacement(team.id, member.participant_id, member.nickname)}
             />
           ) : (
             <TournamentParticipantsTable
@@ -832,6 +847,7 @@ const handleConfirmDelete = async () => {
             tournamentId={tournament.id}
             refreshKey={tabRefreshKey}
             canManage={isOrganizer}
+            isTeamTournament={tournament.tournament_mode === 'team'}
             onChanged={() => { void fetchTournamentData(); setTabRefreshKey(value => value + 1); }}
           />
         </div>

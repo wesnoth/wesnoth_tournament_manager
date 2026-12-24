@@ -46,6 +46,8 @@ interface Props {
   refreshKey?: number;
   /** Organizers may withdraw entries that are still in play. */
   canManage?: boolean;
+  /** Entries are teams, whose members can also be replaced one by one. */
+  isTeamTournament?: boolean;
   /** Called after a withdrawal, which can also finish the tournament. */
   onChanged?: () => void;
 }
@@ -60,7 +62,7 @@ const statusStyle: Record<OverallStanding['status'], string> = {
 };
 
 /** Summarize every entry's progression across the phase graph. */
-const TournamentOverallStandings: React.FC<Props> = ({ tournamentId, refreshKey = 0, canManage = false, onChanged }) => {
+const TournamentOverallStandings: React.FC<Props> = ({ tournamentId, refreshKey = 0, canManage = false, isTeamTournament = false, onChanged }) => {
   const { t } = useTranslation();
   const [standings, setStandings] = useState<OverallStanding[]>([]);
   const [loading, setLoading] = useState(true);
@@ -156,6 +158,7 @@ const TournamentOverallStandings: React.FC<Props> = ({ tournamentId, refreshKey 
     {withdrawing && <WithdrawEntryModal
       tournamentId={tournamentId}
       entry={withdrawing}
+      isTeam={isTeamTournament}
       onClose={() => setWithdrawing(null)}
       onWithdrawn={() => { setWithdrawing(null); onChanged?.(); }}
     />}

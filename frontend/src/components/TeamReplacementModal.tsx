@@ -89,6 +89,7 @@ export const TeamReplacementModal: React.FC<TeamReplacementModalProps> = ({
         <h2 className="text-xl font-bold mb-4 text-gray-800">
           {t('teams.replace_title')}
         </h2>
+        <p className="mb-4 text-sm text-gray-700">{t('teams.replace_scope')}</p>
 
         {error && (
           <div className="bg-red-100 text-red-800 px-3 py-2 rounded text-sm mb-4">
