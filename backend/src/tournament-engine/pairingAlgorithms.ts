@@ -141,3 +141,15 @@ export function orderEliminationStandings<T extends { entry_id: string }>(
     .sort((left, right) => reach(right.row.entry_id) - reach(left.row.entry_id) || left.index - right.index)
     .map(({ row }) => row);
 }
+
+/**
+ * Move withdrawn entries behind every active one, keeping both parts in order.
+ *
+ * Applied to groups whose ranks decide something else than the bracket itself:
+ * Swiss and league groups, and brackets that feed a later phase. A withdrawn
+ * entry keeps its points and results, but it must neither take a qualifying
+ * rank nor win the group; the entries behind it move up instead.
+ */
+export function orderWithdrawnLast<T extends { entry_id: string }>(rows: T[], withdrawn: ReadonlySet<string>): T[] {
+  return [...rows.filter(row => !withdrawn.has(row.entry_id)), ...rows.filter(row => withdrawn.has(row.entry_id))];
+}

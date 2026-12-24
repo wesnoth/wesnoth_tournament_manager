@@ -6,8 +6,10 @@ import {
   notifyRoundStandings,
   notifyTournamentFinished,
 } from '../services/tournamentPhaseDiscordService.js';
-import { compileNextPhaseCompetition } from './competitionCompiler.js';
-import { opponentMatchPercentage, orderEliminationStandings, orderThirdPlaceStandings, selectSwissByeEntry } from './pairingAlgorithms.js';
+import { compileNextPhaseCompetition, resolveEliminationByes } from './competitionCompiler.js';
+import {
+  opponentMatchPercentage, orderEliminationStandings, orderThirdPlaceStandings, orderWithdrawnLast, selectSwissByeEntry,
+} from './pairingAlgorithms.js';
 
 export interface PhaseGameResultMetadata {
   map: string | null;
@@ -96,7 +98,7 @@ export function orientPhaseGameMetadata(
  * OMP measures opponents by their played series only: bye and league-rest
  * points are read per entry and removed (see opponentMatchPercentage).
  */
-async function recalculateTiebreakers(connection: any, groupId: string): Promise<void> {
+export async function recalculateTiebreakers(connection: any, groupId: string): Promise<void> {
   const [standingRows] = await connection.execute(
     `SELECT entry_id, matches_played, points,
             (SELECT COALESCE(SUM(byes.points_awarded), 0)
@@ -167,9 +169,14 @@ async function recalculateTiebreakers(connection: any, groupId: string): Promise
   }
 }
 
-async function rankGroup(connection: any, groupId: string, finalize: boolean): Promise<void> {
+/**
+ * Write the group order. A withdrawn entry ranks behind every active one
+ * (orderWithdrawnLast), except in a deciding bracket: there it keeps the round
+ * it reached, so a finalist who withdraws is still the runner-up.
+ */
+export async function rankGroup(connection: any, groupId: string, finalize: boolean): Promise<void> {
   const [rows] = await connection.execute(
-    `SELECT standings.entry_id
+    `SELECT standings.entry_id, entries.status AS entry_status
      FROM tournament_phase_standings standings
      JOIN tournament_entries entries ON entries.id = standings.entry_id
      WHERE standings.group_id = ?
@@ -177,7 +184,11 @@ async function rankGroup(connection: any, groupId: string, finalize: boolean): P
               standings.gwp DESC, standings.ogp DESC, entries.initial_seed`,
     [groupId]
   );
+  const withdrawn = new Set<string>(
+    rows.filter((row: any) => row.entry_status === 'withdrawn').map((row: any) => row.entry_id as string)
+  );
   let rankedRows = rows;
+  let decidesTournament = false;
   const [formatRows] = await connection.execute(
     `SELECT phases.format FROM tournament_phase_groups groups
      JOIN tournament_phases phases ON phases.id = groups.phase_id WHERE groups.id = ?`,
@@ -194,8 +205,27 @@ async function rankGroup(connection: any, groupId: string, finalize: boolean): P
        WHERE rounds.group_id = ? AND series.status = 'completed'`,
       [groupId]
     );
-    rankedRows = orderEliminationStandings(rows, outcomes);
+    const progress = [...outcomes];
+    if (withdrawn.size > 0) {
+      const [feeds] = await connection.execute(
+        `SELECT COUNT(*) AS count FROM tournament_advancement_rules WHERE source_group_id = ?`, [groupId]);
+      decidesTournament = Number(feeds[0].count) === 0;
+      // A series between two withdrawn entries was cancelled without a loser.
+      // Both fell in that round; without this they would rank as undefeated.
+      const [cancelled] = await connection.execute(
+        `SELECT rounds.round_number, series.series_role, slots.resolved_entry_id AS loser_entry_id
+         FROM tournament_series series
+         JOIN tournament_phase_rounds rounds ON rounds.id = series.round_id
+         JOIN tournament_series_slots slots ON slots.series_id = series.id
+         WHERE rounds.group_id = ? AND series.status = 'cancelled' AND slots.resolved_entry_id IS NOT NULL`,
+        [groupId]
+      );
+      progress.push(...cancelled);
+    }
+    // Within one round, entries that stayed rank before the ones that withdrew.
+    rankedRows = orderEliminationStandings(orderWithdrawnLast(rows, withdrawn), progress);
   }
+  if (withdrawn.size > 0 && !decidesTournament) rankedRows = orderWithdrawnLast(rankedRows, withdrawn);
   const [decidingSeries] = await connection.execute(
     `SELECT series.series_role, series.winner_entry_id, series.loser_entry_id
        FROM tournament_series series
@@ -228,14 +258,15 @@ async function rankGroup(connection: any, groupId: string, finalize: boolean): P
  * Pair a later Swiss round from the standings just finalized for the previous
  * round. With an odd field the bye is chosen first (lowest-ranked entry without
  * an earlier bye, see selectSwissByeEntry); the rest are paired top-down,
- * avoiding rematches when an unplayed opponent exists.
+ * avoiding rematches when an unplayed opponent exists. Withdrawn entries are
+ * left out; a single remaining entry gets a bye and the round has no series.
  */
 async function createSwissRoundPairings(connection: any, roundId: string, bestOf: number, groupId: string): Promise<void> {
   const [standings] = await connection.execute(
     `SELECT standings.entry_id, standings.byes
      FROM tournament_phase_standings standings
      JOIN tournament_entries entries ON entries.id = standings.entry_id
-     WHERE standings.group_id = ?
+     WHERE standings.group_id = ? AND entries.status <> 'withdrawn'
      ORDER BY standings.points DESC, standings.wins DESC, entries.initial_seed`,
     [groupId]
   );
@@ -297,11 +328,193 @@ async function createSwissRoundPairings(connection: any, roundId: string, bestOf
   }
 }
 
-/** What a recorded game completed, used to run the post-commit follow-up. */
-export interface PhaseGameResultOutcome {
-  seriesCompleted: boolean;
-  completedRoundId: string | null;
+/** How an organizer resolved a series without a played game. */
+export type OrganizerAction = 'admin_award' | 'forfeit' | 'withdrawal';
+
+/** Rounds and phase closed by one transaction, for the post-commit follow-up. */
+export interface ProgressionOutcome {
+  /** In completion order. Withdrawals can close several rounds at once. */
+  completedRoundIds: string[];
+  /** At most one: the next phase is only compiled after the commit. */
   completedPhaseId: string | null;
+}
+
+/** What a recorded game completed, used to run the post-commit follow-up. */
+export interface PhaseGameResultOutcome extends ProgressionOutcome {
+  seriesCompleted: boolean;
+}
+
+interface RoundContext {
+  round_id: string;
+  round_number: number;
+  group_id: string;
+  phase_id: string;
+  format: string;
+}
+
+/** Close a group, and its phase, once nothing in them is left to play. */
+async function finishGroupIfResolved(
+  connection: PoolConnection, groupId: string, phaseId: string, outcome: ProgressionOutcome
+): Promise<void> {
+  // Open league rounds can finish in any order. Check all rounds after
+  // every completion, even when a higher numbered round exists.
+  const [groupRemaining] = await connection.execute<any[]>(
+    `SELECT COUNT(*) AS count FROM tournament_phase_rounds WHERE group_id = ? AND status NOT IN ('completed', 'cancelled')`,
+    [groupId]
+  );
+  if (Number(groupRemaining[0].count) === 0) {
+    await rankGroup(connection, groupId, true);
+    await connection.execute(`UPDATE tournament_phase_groups SET status = 'completed', completed_at = CURRENT_TIMESTAMP WHERE id = ?`, [groupId]);
+  }
+  const [phaseRemaining] = await connection.execute<any[]>(
+    `SELECT COUNT(*) AS count FROM tournament_phase_groups WHERE phase_id = ? AND status NOT IN ('completed', 'cancelled')`,
+    [phaseId]
+  );
+  if (Number(phaseRemaining[0].count) === 0) {
+    outcome.completedPhaseId = phaseId;
+    await connection.execute(`UPDATE tournament_phases SET status = 'completed', completed_at = CURRENT_TIMESTAMP WHERE id = ?`, [phaseId]);
+  }
+}
+
+/** Close a round without open series, rank its group, and open the next round. */
+async function finishRoundIfResolved(
+  connection: PoolConnection, round: RoundContext, outcome: ProgressionOutcome
+): Promise<void> {
+  const [remainingRows] = await connection.execute<any[]>(
+    `SELECT COUNT(*) AS count FROM tournament_series WHERE round_id = ? AND status NOT IN ('completed', 'cancelled')`,
+    [round.round_id]
+  );
+  if (Number(remainingRows[0].count) !== 0) return;
+  outcome.completedRoundIds.push(round.round_id);
+  await connection.execute(`UPDATE tournament_phase_rounds SET status = 'completed', completed_at = CURRENT_TIMESTAMP WHERE id = ?`, [round.round_id]);
+  await recalculateTiebreakers(connection, round.group_id);
+  await rankGroup(connection, round.group_id, false);
+  const [nextRounds] = await connection.execute<any[]>(
+    `SELECT id, best_of FROM tournament_phase_rounds WHERE group_id = ? AND round_number = ? AND status = 'pending'`,
+    [round.group_id, Number(round.round_number) + 1]
+  );
+  if (nextRounds.length) {
+    if (round.format === 'swiss') {
+      await createSwissRoundPairings(connection, nextRounds[0].id, nextRounds[0].best_of, round.group_id);
+    }
+    // Elimination games are compiled in advance and Swiss games are
+    // paired only after the preceding standings are final. Activate only
+    // pending rounds: open leagues may have already finished the next
+    // round, and its status and start time must remain unchanged.
+    await connection.execute(
+      `UPDATE tournament_phase_rounds
+       SET status = 'in_progress', starts_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND status = 'pending'`,
+      [nextRounds[0].id]
+    );
+  }
+  await finishGroupIfResolved(connection, round.group_id, round.phase_id, outcome);
+}
+
+/**
+ * Resolve everything that withdrawn entries leave open in the running phases:
+ * award their series to the opponent, cancel a series between two withdrawn
+ * entries, and close the rounds and groups that no longer have a series.
+ *
+ * Repeatable by design. A withdrawn entry can meet an opponent that is only
+ * known later (an elimination feeder, a phase that had not started), so this
+ * runs after the withdrawal, after every recorded result, and when a phase
+ * starts. Each step can unlock another one (a closed Swiss round pairs the
+ * next), so it repeats until nothing changes. Every step resolves a series,
+ * round, or group for good, which guarantees termination.
+ *
+ * Only running phases are touched: closing rounds of a phase that has not
+ * started would conflict with starting it later. League series wait for their
+ * round to open for the same reason; bracket series do not, because a bracket
+ * round cannot close before the rounds that feed it.
+ *
+ * The caller holds the tournament row lock and commits.
+ */
+export async function settleWithdrawnEntries(
+  connection: PoolConnection, tournamentId: string, outcome: ProgressionOutcome
+): Promise<{ awardedSeries: number }> {
+  let awardedSeries = 0;
+  const [withdrawnRows] = await connection.execute<any[]>(
+    `SELECT COUNT(*) AS count FROM tournament_entries WHERE tournament_id = ? AND status = 'withdrawn'`, [tournamentId]);
+  if (Number(withdrawnRows[0].count) === 0) return { awardedSeries };
+
+  for (;;) {
+    const [brackets] = await connection.execute<any[]>(
+      `SELECT groups.id FROM tournament_phase_groups groups
+       JOIN tournament_phases phases ON phases.id = groups.phase_id
+       WHERE phases.tournament_id = ? AND phases.status = 'in_progress' AND groups.status = 'in_progress'
+         AND phases.format = 'single_elimination'`,
+      [tournamentId]
+    );
+    for (const bracket of brackets) await resolveEliminationByes(connection, bracket.id);
+
+    const [seriesRows] = await connection.execute<any[]>(
+      `SELECT series.id, entry1.id AS entry1_id, entry1.status AS entry1_status,
+              entry2.id AS entry2_id, entry2.status AS entry2_status
+       FROM tournament_series series
+       JOIN tournament_phase_rounds rounds ON rounds.id = series.round_id
+       JOIN tournament_phase_groups groups ON groups.id = rounds.group_id
+       JOIN tournament_phases phases ON phases.id = groups.phase_id
+       JOIN tournament_series_slots slot1 ON slot1.series_id = series.id AND slot1.slot_number = 1
+       JOIN tournament_series_slots slot2 ON slot2.series_id = series.id AND slot2.slot_number = 2
+       JOIN tournament_entries entry1 ON entry1.id = slot1.resolved_entry_id
+       JOIN tournament_entries entry2 ON entry2.id = slot2.resolved_entry_id
+       WHERE phases.tournament_id = ? AND phases.status = 'in_progress'
+         AND series.status IN ('ready', 'in_progress')
+         AND (rounds.status = 'in_progress' OR phases.format = 'single_elimination')
+         AND (entry1.status = 'withdrawn' OR entry2.status = 'withdrawn')
+       ORDER BY rounds.round_number, series.series_position LIMIT 1`,
+      [tournamentId]
+    );
+    if (seriesRows.length) {
+      const series = seriesRows[0];
+      if (series.entry1_status === 'withdrawn' && series.entry2_status === 'withdrawn') {
+        await connection.execute(
+          `UPDATE tournament_games SET status = 'cancelled' WHERE series_id = ? AND status IN ('pending', 'in_progress')`, [series.id]);
+        await connection.execute(`UPDATE tournament_series SET status = 'cancelled' WHERE id = ?`, [series.id]);
+      } else {
+        const [games] = await connection.execute<any[]>(
+          `SELECT id FROM tournament_games WHERE series_id = ? AND status IN ('pending', 'in_progress')
+           ORDER BY game_number DESC LIMIT 1`, [series.id]);
+        if (!games.length) throw new Error(`Series ${series.id} has no open game to award`);
+        const winnerId = series.entry1_status === 'withdrawn' ? series.entry2_id : series.entry1_id;
+        await applyGameResult(connection, tournamentId, games[0].id, winnerId, outcome, null, 'withdrawal');
+        awardedSeries += 1;
+      }
+      continue;
+    }
+
+    const [roundRows] = await connection.execute<any[]>(
+      `SELECT rounds.id AS round_id, rounds.round_number, groups.id AS group_id, phases.id AS phase_id, phases.format
+       FROM tournament_phase_rounds rounds
+       JOIN tournament_phase_groups groups ON groups.id = rounds.group_id
+       JOIN tournament_phases phases ON phases.id = groups.phase_id
+       WHERE phases.tournament_id = ? AND phases.status = 'in_progress' AND rounds.status = 'in_progress'
+         AND NOT EXISTS (SELECT 1 FROM tournament_series series
+                         WHERE series.round_id = rounds.id AND series.status NOT IN ('completed', 'cancelled'))
+       ORDER BY rounds.round_number LIMIT 1`,
+      [tournamentId]
+    );
+    if (roundRows.length) {
+      await finishRoundIfResolved(connection, roundRows[0], outcome);
+      continue;
+    }
+
+    // A league group whose every entry withdrew before it was compiled has no
+    // rounds at all, so no round completion can ever close it.
+    const [groupRows] = await connection.execute<any[]>(
+      `SELECT groups.id AS group_id, phases.id AS phase_id
+       FROM tournament_phase_groups groups
+       JOIN tournament_phases phases ON phases.id = groups.phase_id
+       WHERE phases.tournament_id = ? AND phases.status = 'in_progress' AND groups.status = 'in_progress'
+         AND NOT EXISTS (SELECT 1 FROM tournament_phase_rounds rounds
+                         WHERE rounds.group_id = groups.id AND rounds.status NOT IN ('completed', 'cancelled'))
+       LIMIT 1`,
+      [tournamentId]
+    );
+    if (!groupRows.length) return { awardedSeries };
+    await finishGroupIfResolved(connection, groupRows[0].group_id, groupRows[0].phase_id, outcome);
+  }
 }
 
 /**
@@ -326,15 +539,39 @@ export async function recordPhaseGameResultInTransaction(
   gameId: string,
   winnerEntryId: string,
   matchId?: string | null,
-  organizerAction?: 'admin_award' | 'forfeit',
+  organizerAction?: OrganizerAction,
   metadata?: PhaseGameResultMetadata | null,
   confirmation?: PhaseGameConfirmation | null
 ): Promise<PhaseGameResultOutcome> {
-  let completedPhaseId: string | null = null;
-  let completedRoundId: string | null = null;
-  let seriesCompleted = false;
   // Serialize result recording and manual recalculation before reading standings.
   await connection.execute(`SELECT id FROM tournaments WHERE id = ? FOR UPDATE`, [tournamentId]);
+  const outcome: ProgressionOutcome = { completedRoundIds: [], completedPhaseId: null };
+  const seriesCompleted = await applyGameResult(
+    connection, tournamentId, gameId, winnerEntryId, outcome, matchId, organizerAction, metadata, confirmation
+  );
+  // The result may have paired its winner with an entry that already withdrew.
+  await settleWithdrawnEntries(connection, tournamentId, outcome);
+  return { seriesCompleted, ...outcome };
+}
+
+/**
+ * Write one game result and progress its series and round. Shared by recorded
+ * results and withdrawal awards; the caller holds the tournament row lock.
+ * Closed rounds and phases are added to `outcome`. Returns whether the series
+ * was completed.
+ */
+async function applyGameResult(
+  connection: PoolConnection,
+  tournamentId: string,
+  gameId: string,
+  winnerEntryId: string,
+  outcome: ProgressionOutcome,
+  matchId?: string | null,
+  organizerAction?: OrganizerAction,
+  metadata?: PhaseGameResultMetadata | null,
+  confirmation?: PhaseGameConfirmation | null
+): Promise<boolean> {
+  let seriesCompleted = false;
   const [rows] = await connection.execute<any[]>(
     `SELECT games.*, series.id AS series_id, series.wins_required, series.entry1_wins, series.entry2_wins,
             rounds.id AS round_id, rounds.round_number, groups.id AS group_id,
@@ -460,56 +697,8 @@ export async function recordPhaseGameResultInTransaction(
     );
   }
 
-  if (seriesCompleted) {
-    const [remainingRows] = await connection.execute<any[]>(
-      `SELECT COUNT(*) AS count FROM tournament_series WHERE round_id = ? AND status NOT IN ('completed', 'cancelled')`,
-      [game.round_id]
-    );
-    if (Number(remainingRows[0].count) === 0) {
-      completedRoundId = game.round_id;
-      await connection.execute(`UPDATE tournament_phase_rounds SET status = 'completed', completed_at = CURRENT_TIMESTAMP WHERE id = ?`, [game.round_id]);
-      await recalculateTiebreakers(connection, game.group_id);
-      await rankGroup(connection, game.group_id, false);
-      const [nextRounds] = await connection.execute<any[]>(
-        `SELECT id, best_of FROM tournament_phase_rounds WHERE group_id = ? AND round_number = ? AND status = 'pending'`,
-        [game.group_id, Number(game.round_number) + 1]
-      );
-      if (nextRounds.length) {
-        if (game.format === 'swiss') {
-          await createSwissRoundPairings(connection, nextRounds[0].id, nextRounds[0].best_of, game.group_id);
-        }
-        // Elimination games are compiled in advance and Swiss games are
-        // paired only after the preceding standings are final. Activate only
-        // pending rounds: open leagues may have already finished the next
-        // round, and its status and start time must remain unchanged.
-        await connection.execute(
-          `UPDATE tournament_phase_rounds
-           SET status = 'in_progress', starts_at = CURRENT_TIMESTAMP
-           WHERE id = ? AND status = 'pending'`,
-          [nextRounds[0].id]
-        );
-      }
-      // Open league rounds can finish in any order. Check all rounds after
-      // every completion, even when a higher numbered round exists.
-      const [groupRemaining] = await connection.execute<any[]>(
-        `SELECT COUNT(*) AS count FROM tournament_phase_rounds WHERE group_id = ? AND status NOT IN ('completed', 'cancelled')`,
-        [game.group_id]
-      );
-      if (Number(groupRemaining[0].count) === 0) {
-        await rankGroup(connection, game.group_id, true);
-        await connection.execute(`UPDATE tournament_phase_groups SET status = 'completed', completed_at = CURRENT_TIMESTAMP WHERE id = ?`, [game.group_id]);
-      }
-      const [phaseRemaining] = await connection.execute<any[]>(
-        `SELECT COUNT(*) AS count FROM tournament_phase_groups WHERE phase_id = ? AND status NOT IN ('completed', 'cancelled')`,
-        [game.phase_id]
-      );
-      if (Number(phaseRemaining[0].count) === 0) {
-        completedPhaseId = game.phase_id;
-        await connection.execute(`UPDATE tournament_phases SET status = 'completed', completed_at = CURRENT_TIMESTAMP WHERE id = ?`, [game.phase_id]);
-      }
-    }
-  }
-  return { seriesCompleted, completedRoundId, completedPhaseId };
+  if (seriesCompleted) await finishRoundIfResolved(connection, game, outcome);
+  return seriesCompleted;
 }
 
 /**
@@ -569,10 +758,10 @@ export async function finalizeTournamentFromPhase(tournamentId: string, complete
  */
 export async function runPhaseGameResultFollowUp(
   tournamentId: string,
-  outcome: PhaseGameResultOutcome
+  outcome: ProgressionOutcome
 ): Promise<{ phaseCompleted: boolean; tournamentCompleted: boolean }> {
   let tournamentCompleted = false;
-  if (outcome.completedRoundId) await notifyRoundStandings(tournamentId, outcome.completedRoundId);
+  for (const roundId of outcome.completedRoundIds) await notifyRoundStandings(tournamentId, roundId);
   if (outcome.completedPhaseId) {
     await notifyPhaseCompleted(tournamentId, outcome.completedPhaseId);
     const hasNext = await compileNextPhaseCompetition(tournamentId, outcome.completedPhaseId);
@@ -580,9 +769,36 @@ export async function runPhaseGameResultFollowUp(
       await finalizeTournamentFromPhase(tournamentId, outcome.completedPhaseId);
       tournamentCompleted = true;
       await notifyTournamentFinished(tournamentId);
+    } else {
+      // The new phase may have started with byes only, or be complete already.
+      tournamentCompleted = (await settleTournamentWithdrawals(tournamentId)).tournamentCompleted;
     }
   }
   return { phaseCompleted: outcome.completedPhaseId !== null, tournamentCompleted };
+}
+
+/**
+ * Settle withdrawn entries in a transaction of its own and run the follow-up.
+ * Used when a phase starts, which can expose series of entries that withdrew
+ * while it was only prepared.
+ */
+export async function settleTournamentWithdrawals(
+  tournamentId: string
+): Promise<{ phaseCompleted: boolean; tournamentCompleted: boolean }> {
+  const outcome: ProgressionOutcome = { completedRoundIds: [], completedPhaseId: null };
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.execute(`SELECT id FROM tournaments WHERE id = ? FOR UPDATE`, [tournamentId]);
+    await settleWithdrawnEntries(connection, tournamentId, outcome);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  return runPhaseGameResultFollowUp(tournamentId, outcome);
 }
 
 /**
@@ -596,7 +812,7 @@ export async function recordPhaseGameResult(
   gameId: string,
   winnerEntryId: string,
   matchId?: string | null,
-  organizerAction?: 'admin_award' | 'forfeit',
+  organizerAction?: OrganizerAction,
   metadata?: PhaseGameResultMetadata | null,
   confirmation?: PhaseGameConfirmation | null
 ): Promise<{ seriesCompleted: boolean; phaseCompleted: boolean; tournamentCompleted: boolean }> {

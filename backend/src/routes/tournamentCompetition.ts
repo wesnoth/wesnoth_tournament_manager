@@ -17,6 +17,7 @@ import {
   phaseGameDisplayMetadata,
   recordPhaseGameResult,
   recalculateGroupStandings,
+  settleTournamentWithdrawals,
 } from '../tournament-engine/competitionProgression.js';
 import { integrateReplayResult, ReplayAlreadyIntegratedError, ReplayResultDataError } from '../services/replayResultService.js';
 import {
@@ -25,6 +26,13 @@ import {
   startPhaseCompetition,
   startReadyPhase,
 } from '../tournament-engine/competitionCompiler.js';
+import {
+  previewWithdrawal,
+  withdrawableEntryIds,
+  withdrawEntry,
+  WithdrawalConflictError,
+  WithdrawalEntryNotFoundError,
+} from '../tournament-engine/entryWithdrawal.js';
 import { forumTopicUrl, tournamentGameName } from '../tournament-engine/forumTopic.js';
 import { getUserAgent, getUserIP, logAuditEvent } from '../middleware/audit.js';
 import { clientErrorMessage, DomainError, isClientSafeError } from '../utils/clientError.js';
@@ -517,6 +525,9 @@ router.post('/:id/phases/:phaseId/advance', authMiddleware, async (req: AuthRequ
         });
         await notifyTournamentFinished(req.params.id);
       }
+    } else {
+      // The compiled phase may have started with byes only after withdrawals.
+      await settleTournamentWithdrawals(req.params.id);
     }
     return res.json({ compiled, finalized });
   } catch (error: any) {
@@ -574,7 +585,13 @@ router.post('/:id/phases/:phaseId/start', authMiddleware, async (req: AuthReques
     if (!(await isTournamentOrganizer(req.params.id, req.userId!))) {
       return res.status(403).json({ error: 'Only tournament organizers can start a phase' });
     }
-    return res.json(await startReadyPhase(req.params.id, req.params.phaseId));
+    const started = await startReadyPhase(req.params.id, req.params.phaseId);
+    // Entries may have withdrawn while the phase was only prepared. The phase
+    // is already started, so a failure here is logged instead of reported as a
+    // failed start; the next result or withdrawal settles them again.
+    await settleTournamentWithdrawals(req.params.id)
+      .catch(error => console.error('Settle withdrawals after phase start error:', error));
+    return res.json(started);
   } catch (error: any) {
     if (isClientSafeError(error) && (error.message?.includes('not found'))) return res.status(404).json({ error: error.message });
     if (isClientSafeError(error) && (error.message?.includes('ready') || error.message?.includes('Earlier'))) return res.status(409).json({ error: error.message });
@@ -928,6 +945,52 @@ router.post('/:id/series/:seriesId/admin-decision', authMiddleware, async (req: 
   }
 });
 
+/** Consequences of a withdrawal and possible substitutes, for the organizer's dialog. */
+router.get('/:id/entries/:entryId/withdrawal', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    if (!(await isTournamentOrganizer(req.params.id, req.userId!))) {
+      return res.status(403).json({ error: 'Only tournament organizers can withdraw entries' });
+    }
+    return res.json(await previewWithdrawal(req.params.id, req.params.entryId));
+  } catch (error) {
+    if (error instanceof WithdrawalEntryNotFoundError) return res.status(404).json({ error: error.message });
+    console.error('Preview tournament withdrawal error:', error);
+    return res.status(500).json({ error: 'Failed to load the withdrawal details' });
+  }
+});
+
+router.post('/:id/entries/:entryId/withdrawal', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    if (!(await isTournamentOrganizer(req.params.id, req.userId!))) {
+      return res.status(403).json({ error: 'Only tournament organizers can withdraw entries' });
+    }
+    const replacement = req.body?.replacement_entry_id;
+    if (replacement !== undefined && replacement !== null && typeof replacement !== 'string') {
+      return res.status(400).json({ error: 'replacement_entry_id must be an entry id or null' });
+    }
+    const result = await withdrawEntry(req.params.id, req.params.entryId, replacement);
+    await logAuditEvent({
+      event_type: 'ADMIN_ACTION',
+      user_id: req.userId,
+      username: req.username,
+      ip_address: getUserIP(req),
+      user_agent: getUserAgent(req),
+      details: {
+        action: 'TOURNAMENT_ENTRY_WITHDRAWN',
+        tournament_id: req.params.id,
+        entry_id: req.params.entryId,
+        ...result,
+      },
+    });
+    return res.json(result);
+  } catch (error) {
+    if (error instanceof WithdrawalEntryNotFoundError) return res.status(404).json({ error: error.message });
+    if (error instanceof WithdrawalConflictError) return res.status(409).json({ error: error.message, reason: error.reason });
+    console.error('Withdraw tournament entry error:', error);
+    return res.status(500).json({ error: 'Failed to withdraw the entry' });
+  }
+});
+
 router.post('/:id/format/validate', authMiddleware, async (req: AuthRequest, res) => {
   if (!(await isTournamentOrganizer(req.params.id, req.userId!))) {
     return res.status(403).json({ error: 'Only tournament organizers can validate the format' });
@@ -1086,9 +1149,9 @@ router.get('/:id/overall-standings', async (req, res) => {
       return res.status(409).json({ error: 'Tournament does not use the phase engine' });
     }
 
-    const [entryResult, historyResult, resultRows] = await Promise.all([
+    const [entryResult, historyResult, resultRows, withdrawable] = await Promise.all([
       query(
-        `SELECT entries.id AS entry_id, entries.initial_seed,
+        `SELECT entries.id AS entry_id, entries.initial_seed, entries.status AS entry_status,
                 COALESCE(users.id, teams.id) AS entity_id,
                 users.id AS entry_user_id,
                 CASE WHEN teams.id IS NULL THEN JSON_ARRAY() ELSE COALESCE((
@@ -1183,6 +1246,7 @@ router.get('/:id/overall-standings', async (req, res) => {
          FROM tournament_results WHERE tournament_id = ?`,
         [req.params.id]
       ),
+      withdrawableEntryIds(req.params.id),
     ]);
 
     const histories = new Map<string, any[]>();
@@ -1219,16 +1283,22 @@ router.get('/:id/overall-standings', async (req, res) => {
       const champion = Boolean(result?.is_champion);
       const runnerUp = tournamentFinished && Number(result?.placement) === 2;
       const thirdPlace = tournamentFinished && result?.placement_label === 'Third place';
+      // A podium place earned before withdrawing keeps its label; the separate
+      // flag still marks the entry as withdrawn.
+      const withdrawn = entry.entry_status === 'withdrawn';
       const eliminated = !champion && !runnerUp && !thirdPlace && Boolean(
         furthest?.eliminated_round || furthest?.phase_status === 'completed'
       );
-      const status = champion ? 'champion' : runnerUp ? 'runner_up' : thirdPlace ? 'third_place' : eliminated ? 'eliminated' : 'active';
+      const status = champion ? 'champion' : runnerUp ? 'runner_up' : thirdPlace ? 'third_place'
+        : withdrawn ? 'withdrawn' : eliminated ? 'eliminated' : 'active';
       const outcome = champion
         ? 'Champion'
         : runnerUp
           ? 'Runner-up'
           : thirdPlace
             ? 'Third place'
+          : withdrawn
+            ? (furthest ? `Withdrew in ${furthest.phase_name}: ${furthest.group_name}` : 'Withdrew')
           : furthest?.eliminated_round
             ? `Eliminated in ${furthest.phase_name}, round ${furthest.eliminated_round}`
             : eliminated && furthest?.group_position
@@ -1261,7 +1331,7 @@ router.get('/:id/overall-standings', async (req, res) => {
           : [
               2,
               furthest?.phase_order || 0,
-              eliminated ? 0 : 2,
+              eliminated || withdrawn ? 0 : 2,
               -Number(furthest?.group_position || 999),
               furthest?.points || 0,
               furthest?.wins || 0,
@@ -1278,6 +1348,8 @@ router.get('/:id/overall-standings', async (req, res) => {
         entry_name: entry.entry_name,
         initial_seed: Number(entry.initial_seed || 0),
         status,
+        withdrawn,
+        can_withdraw: withdrawable.has(entry.entry_id),
         outcome,
         rank_vector: rankVector,
         furthest_phase_order: Number(furthest?.phase_order || 0),
@@ -1316,7 +1388,7 @@ router.get('/:id/overall-standings', async (req, res) => {
 
 router.get('/:id/phases/:phaseId/standings', async (req, res) => {
   const result = await query(
-    `SELECT s.*, g.name AS group_name, g.status AS group_status, e.entry_type,
+    `SELECT s.*, g.name AS group_name, g.status AS group_status, e.entry_type, e.status AS entry_status,
             u.id AS entry_user_id,
             CASE WHEN tt.id IS NULL THEN JSON_ARRAY() ELSE COALESCE((
               SELECT JSON_ARRAYAGG(JSON_OBJECT('user_id', member_user.id, 'nickname', member_user.nickname))
@@ -1342,6 +1414,7 @@ router.get('/:id/phases/:phaseId/standings', async (req, res) => {
             NULL AS rank_position, 0 AS matches_played, 0 AS wins, 0 AS losses,
             0 AS points, 0 AS omp, 0 AS gwp, 0 AS ogp,
             groups.name AS group_name, groups.status AS group_status, entries.entry_type,
+            entries.status AS entry_status,
             users.id AS entry_user_id,
             CASE WHEN teams.id IS NULL THEN JSON_ARRAY() ELSE COALESCE((
               SELECT JSON_ARRAYAGG(JSON_OBJECT('user_id', member_user.id, 'nickname', member_user.nickname))
