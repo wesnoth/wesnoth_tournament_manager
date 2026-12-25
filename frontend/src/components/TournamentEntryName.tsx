@@ -1,5 +1,6 @@
 import React from 'react';
 import PlayerLink from './PlayerLink';
+import { stripTeamMembers } from '../utils/bracketSlots';
 
 interface EntryMember {
   user_id: string;
@@ -29,7 +30,7 @@ const TournamentEntryName: React.FC<TournamentEntryNameProps> = ({ name, userId,
   if (userId) return <PlayerLink nickname={name} userId={userId} className={`${className} ${linkClassName}`.trim()} />;
   if (!parsedMembers.length) return <span className={className}>{name}</span>;
 
-  const teamName = name.replace(/\s\([^()]*(?:\([^()]*\)[^()]*)*\)$/, '');
+  const teamName = stripTeamMembers(name);
   return <span className={className}>
     {teamName} ({parsedMembers.map((member, index) => <React.Fragment key={member.user_id}>
       {index > 0 && ', '}
