@@ -14,6 +14,7 @@ import {
   type CompetitionGameSort, type CompetitionGameSortColumn,
 } from '../utils/competitionGameSort';
 import { eliminationRoundsToPlay, roundBestOf } from '../utils/eliminationRounds';
+import { describeBracketSlot, isBracketSlotWinner, withoutBypassedSeries, type BracketSlotContent } from '../utils/bracketSlots';
 
 interface Props {
   tournamentId: string;
@@ -232,11 +233,21 @@ const TournamentCompetitionView: React.FC<Props> = ({
   const { user, isAdmin, isTournamentModerator, isStreamer } = useAuthStore();
 
   const pageSize = 20;
-  const bracketStatusLabels: Record<'completed' | 'ready' | 'in_progress' | 'waiting', string> = {
+  const bracketStatusLabels: Record<'completed' | 'ready' | 'in_progress' | 'waiting' | 'cancelled', string> = {
     completed: t('competition.status_completed'),
     ready: t('competition.status_open'),
     in_progress: t('competition.status_in_progress'),
     waiting: t('competition.status_waiting'),
+    cancelled: t('competition.status_not_played'),
+  };
+
+  const bracketSlotLabel = (content: BracketSlotContent): string => {
+    switch (content.kind) {
+      case 'entry': return content.name;
+      case 'winner_of': return t('competition.winner_of', { entry1: content.entry1, entry2: content.entry2 });
+      case 'seed': return t('competition.seed', { seed: content.seed });
+      default: return t(`competition.${content.kind}`);
+    }
   };
 
   const streamLinksFor = (game: any): any[] => {
@@ -391,7 +402,7 @@ const TournamentCompetitionView: React.FC<Props> = ({
           const response = await api.get(`/tournaments/${tournamentId}/phases/${phase.phase_id}/${endpoint}`);
           const rows = response.data.slots || response.data.standings || [];
           return [phase.phase_id, phase.format === 'single_elimination'
-            ? rows.filter((slot: any) => slot.status !== 'cancelled')
+            ? withoutBypassedSeries(rows as any[])
             : rows] as const;
         }));
         setDetails(Object.fromEntries(loaded));
@@ -716,12 +727,14 @@ const TournamentCompetitionView: React.FC<Props> = ({
             const thirdPlaceSeries = groupSeries.find(item => item.series_role === 'third_place');
             const thirdPlaceStatus = thirdPlaceSeries?.status === 'completed' ? 'completed'
               : thirdPlaceSeries?.status === 'in_progress' ? 'in_progress'
-                : thirdPlaceSeries?.status === 'ready' && phase.phase_status !== 'ready' ? 'ready' : 'waiting';
+                : thirdPlaceSeries?.status === 'ready' && phase.phase_status !== 'ready' ? 'ready'
+                  : thirdPlaceSeries?.status === 'cancelled' ? 'cancelled' : 'waiting';
             const thirdPlaceStyles = {
               completed: 'border-green-300 bg-white',
               in_progress: 'border-yellow-300 bg-yellow-50',
               ready: 'border-green-300 bg-green-50',
               waiting: 'border-gray-300 bg-gray-100',
+              cancelled: 'border-gray-300 bg-gray-100',
             }[thirdPlaceStatus];
             const rounds = Array.from(new Set(mainSeries.map(item => item.round_number))).sort((a: any, b: any) => a - b);
             return <div key={groupName} data-help-id="region-tournament-bracket" className="rounded-lg border bg-gray-50 p-3">
@@ -741,12 +754,15 @@ const TournamentCompetitionView: React.FC<Props> = ({
                             ? 'in_progress'
                             : item.status === 'ready' && phase.phase_status !== 'ready'
                               ? 'ready'
-                              : 'waiting';
+                              : item.status === 'cancelled'
+                                ? 'cancelled'
+                                : 'waiting';
                         const statusStyles = {
                           completed: 'border-green-300 bg-white',
                           ready: 'border-green-300 bg-green-50',
                           in_progress: 'border-yellow-300 bg-yellow-50',
                           waiting: 'border-gray-300 bg-gray-100',
+                          cancelled: 'border-gray-300 bg-gray-100',
                         }[status];
                         const statusLabel = bracketStatusLabels[status];
                         return <div key={item.series_id} className="flex flex-col gap-4"><div id={`series-${item.series_id}`} className={`relative h-28 overflow-hidden rounded border shadow-sm ${highlightedSeriesId === item.series_id ? 'border-yellow-500 bg-yellow-200 ring-4 ring-yellow-300' : statusStyles}`}>
@@ -755,16 +771,19 @@ const TournamentCompetitionView: React.FC<Props> = ({
                             <span className={`rounded-full px-2 py-0.5 font-semibold ${status === 'ready' ? 'bg-green-200 text-green-900' : status === 'in_progress' ? 'bg-yellow-200 text-yellow-900' : status === 'completed' ? 'bg-gray-200 text-gray-700' : 'bg-gray-200 text-gray-600'}`}>{statusLabel}</span>
                           </div>
                           {slots.map((slot: any) => {
-                            const isWinner = item.winner_entry_id === slot.resolved_entry_id;
+                            const isWinner = isBracketSlotWinner(slot, item);
+                            const content = describeBracketSlot(slot, item, series);
+                            const label = bracketSlotLabel(content);
+                            const isEmpty = content.kind === 'no_opponent' || content.kind === 'vacant';
                             const score = slot.slot_number === 1 ? item.entry1_wins : item.entry2_wins;
-                            return <div key={slot.slot_number} className={`flex items-center justify-between gap-3 border-b border-inherit px-3 py-2 last:border-b-0 ${isWinner ? 'font-bold text-green-800' : 'text-gray-800'}`}>
-                              <span className="min-w-0 truncate"><TournamentEntryName
-                                name={slot.resolved_entry_name || t('competition.seed', { seed: slot.source_group_seed || '?' })}
+                            return <div key={slot.slot_number} className={`flex items-center justify-between gap-3 border-b border-inherit px-3 py-2 last:border-b-0 ${isWinner ? 'font-bold text-green-800' : isEmpty ? 'text-gray-500' : 'text-gray-800'}`}>
+                              <span className="min-w-0 truncate" title={label}><TournamentEntryName
+                                name={label}
                                 userId={slot.resolved_entry_user_id}
                                 members={slot.resolved_entry_members}
                               /></span>
                               {(slot.direct_pass || slot.source_type === 'direct') && <span className="shrink-0 rounded bg-indigo-100 px-2 py-0.5 text-xs font-semibold text-indigo-800">{t('competition.direct_pass')}</span>}
-                              <span className={`min-w-6 text-right font-mono text-sm ${isWinner ? 'text-green-800' : 'text-gray-600'}`}>{Number(score || 0)}</span>
+                              <span className={`min-w-6 text-right font-mono text-sm ${isWinner ? 'text-green-800' : 'text-gray-600'}`}>{isEmpty ? '' : Number(score || 0)}</span>
                             </div>;
                           })}
                         </div>
@@ -776,10 +795,13 @@ const TournamentCompetitionView: React.FC<Props> = ({
                               </span>
                             </div>
                             {[...thirdPlaceSeries.slots].sort((a: any, b: any) => a.slot_number - b.slot_number).map((slot: any) => {
-                              const isWinner = Boolean(slot.resolved_entry_id && thirdPlaceSeries.winner_entry_id === slot.resolved_entry_id);
-                              return <div key={slot.slot_number} className={`flex items-center justify-between gap-3 border-b border-inherit px-3 py-2 last:border-b-0 ${isWinner ? 'font-bold text-green-800' : 'text-gray-800'}`}>
-                                <span className="min-w-0 truncate"><TournamentEntryName name={slot.resolved_entry_name || t('competition.semifinal_loser')} userId={slot.resolved_entry_user_id} members={slot.resolved_entry_members} /></span>
-                                <span className="min-w-6 text-right font-mono text-sm">{Number(slot.slot_number === 1 ? thirdPlaceSeries.entry1_wins : thirdPlaceSeries.entry2_wins)}</span>
+                              const isWinner = isBracketSlotWinner(slot, thirdPlaceSeries);
+                              const content = describeBracketSlot(slot, thirdPlaceSeries, series);
+                              const label = bracketSlotLabel(content);
+                              const isEmpty = content.kind === 'no_opponent' || content.kind === 'vacant';
+                              return <div key={slot.slot_number} className={`flex items-center justify-between gap-3 border-b border-inherit px-3 py-2 last:border-b-0 ${isWinner ? 'font-bold text-green-800' : isEmpty ? 'text-gray-500' : 'text-gray-800'}`}>
+                                <span className="min-w-0 truncate" title={label}><TournamentEntryName name={label} userId={slot.resolved_entry_user_id} members={slot.resolved_entry_members} /></span>
+                                <span className="min-w-6 text-right font-mono text-sm">{isEmpty ? '' : Number(slot.slot_number === 1 ? thirdPlaceSeries.entry1_wins : thirdPlaceSeries.entry2_wins)}</span>
                               </div>;
                             })}
                           </div>}
